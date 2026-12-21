@@ -88,7 +88,10 @@ describe("OarTuiApp headless behavior", () => {
       await testSetup.mockInput.typeText("/help");
       testSetup.mockInput.pressEnter();
       await settleUi(renderOnce, 40);
-      expect(testSetup.captureCharFrame()).toContain("Commands:");
+      expect(testSetup.captureCharFrame()).toContain("Command Palette");
+      testSetup.mockInput.pressEscape();
+      await settleUi(renderOnce, 40);
+      expect(testSetup.captureCharFrame()).not.toContain("Command Palette");
 
       expect(latchRef.current).not.toBeNull();
       await latchRef.current?.trigger("test_done");

@@ -1,4 +1,4 @@
-import type { AuthStatus, ListModelsResult, Session } from "@botiverse/oar";
+import type { AuthStatus, ListModelsResult, LoginOptions, LoginResult, Session } from "@botiverse/oar";
 import type { AvailableInstallation, Runtime } from "@botiverse/oar/capabilities";
 import { initialSessionView, initialTaskState, type SessionView, type TaskMap } from "@botiverse/oar/observe";
 import {
@@ -179,8 +179,8 @@ export function createHostController(options: HostControllerOptions = {}): HostC
 
     probeRuntimes: async (): Promise<readonly RuntimeProbeSummary[]> => {
       const results = await Promise.all(
-        catalog.list().map(async (runtime) => {
-          const summary = await probeRuntimeSummary(runtime, installations);
+        catalog.list().map(async (rt) => {
+          const summary = await probeRuntimeSummary(rt, installations);
           return summary;
         }),
       );
@@ -195,12 +195,23 @@ export function createHostController(options: HostControllerOptions = {}): HostC
         return { kind: "unknown", detail: "Runtime does not expose authStatus." };
       }
       const status = await runtime.authStatus(installation);
-      const nextRuntimes: RuntimeProbeSummary[] = [];
-      for (const entry of snapshot.runtimes) {
-        nextRuntimes.push(entry.id === runtimeId ? { ...entry, authStatus: status } : entry);
-      }
-      emit({ runtimes: nextRuntimes });
+      emit({ runtimes: snapshot.runtimes.map((e) => (e.id === runtimeId ? { ...e, authStatus: status } : e)) });
       return status;
+    },
+
+    startLogin: async (runtimeId: string, loginOptions?: LoginOptions): Promise<LoginResult> => {
+      const runtime = requireRuntime(runtimeId);
+      const installation = await resolveAvailableInstallation(runtime);
+      const result = await loginFlow.start(runtime, installation, loginOptions);
+      if (result.kind === "logged_in" && runtime.authStatus !== undefined) {
+        try {
+          const status = await runtime.authStatus(installation);
+          emit({ runtimes: snapshot.runtimes.map((e) => (e.id === runtimeId ? { ...e, authStatus: status } : e)) });
+        } catch {
+          // Best-effort refresh after login completion.
+        }
+      }
+      return result;
     },
 
     listModels: async (runtimeId: string, cwd: string): Promise<ListModelsResult> => {
@@ -219,15 +230,8 @@ export function createHostController(options: HostControllerOptions = {}): HostC
         const installation = await resolveAvailableInstallation(runtime);
         await teardownActive("switch_session");
         try {
-          const opened = await openFreshSession(
-            runtime,
-            installation,
-            input,
-            snapshot.preferences.approvalPolicy,
-          );
-          return mountLiveSession(
-            runtime, installation, opened.session, opened.record, opened.baseView, opened.baseTasks, 0,
-          );
+          const opened = await openFreshSession(runtime, installation, input, snapshot.preferences.approvalPolicy);
+          return mountLiveSession(runtime, installation, opened.session, opened.record, opened.baseView, opened.baseTasks, 0);
         } catch (error) {
           emit({ mode: "idle", error: classifyOpenError(error, runtime.id) });
           throw error;
