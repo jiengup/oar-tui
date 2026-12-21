@@ -1,0 +1,227 @@
+import { randomUUID } from "node:crypto";
+import type {
+  RawEvent,
+  Session,
+  Unsubscribe,
+  VoyageRecorder,
+} from "@botiverse/oar";
+import type { AvailableInstallation, Runtime } from "@botiverse/oar/capabilities";
+import {
+  initialSessionView,
+  initialTaskState,
+  observeStalls,
+  reduceSessionView,
+  reduceTaskState,
+  type SessionView,
+  type StallInfo,
+  type TaskMap,
+  type TaskState,
+} from "@botiverse/oar/observe";
+import { checkSuggestedVersion } from "@botiverse/oar/suggested-versions";
+import {
+  openVoyageRecorder,
+  replayVoyages,
+  voyageFilePath,
+  type ApprovalPolicy,
+  type SessionIndexStore,
+  type StoredSessionRecord,
+} from "../storage/index.js";
+import { buildSessionOptions } from "./capabilities.js";
+import {
+  probeInstallation,
+  type OpenNewSessionInput,
+  type RuntimeProbeSummary,
+} from "./types.js";
+
+export interface LiveSessionAttachment {
+  readonly session: Session;
+  readonly updatedRecord: StoredSessionRecord;
+  readonly teardown: (reason: string) => Promise<void>;
+}
+
+export interface AttachSessionParams {
+  readonly runtime: Runtime;
+  readonly session: Session;
+  readonly record: StoredSessionRecord;
+  readonly baseView: SessionView;
+  readonly baseTasks: TaskMap;
+  readonly openIndex: number;
+  readonly store: SessionIndexStore;
+  readonly recorderName: string;
+  readonly stallAfterMs: number;
+  readonly onUpdate: (update: { readonly view: SessionView; readonly tasks: TaskMap }) => void;
+  readonly onStall: (info: StallInfo) => void;
+}
+
+export function attachLiveSession(params: AttachSessionParams): LiveSessionAttachment {
+  const voyagePath = voyageFilePath(params.store.stateDir, params.record.id, params.openIndex);
+  const voyage: VoyageRecorder = openVoyageRecorder(voyagePath, {
+    runtime: params.runtime.id,
+    ...(params.record.model === undefined ? {} : { model: params.record.model }),
+    ...(params.record.effort === undefined ? {} : { effort: params.record.effort }),
+    ...(params.record.serviceTier === undefined ? {} : { serviceTier: params.record.serviceTier }),
+    cwd: params.record.cwd,
+    sessionId: params.session.id,
+    startedAt: Date.now(),
+    recorder: params.recorderName,
+  });
+
+  const updatedRecord: StoredSessionRecord = {
+    ...params.record,
+    nativeSessionId: params.session.id,
+    updatedAt: new Date().toISOString(),
+    voyageFiles: [...params.record.voyageFiles, voyagePath],
+  };
+  params.store.upsertSession(updatedRecord);
+
+  const streamId = `open-${String(params.openIndex)}`;
+  let liveView = params.baseView;
+  let liveTaskState: TaskState = { ...initialTaskState(), tasks: params.baseTasks };
+  let disposed = false;
+
+  const unsubEvents: Unsubscribe = params.session.rawEvents(
+    (rawRecord: RawEvent): void => {
+      if (disposed) {
+        return;
+      }
+      voyage.record(rawRecord);
+      liveView = reduceSessionView(liveView, rawRecord, streamId);
+      liveTaskState = reduceTaskState(liveTaskState, rawRecord);
+      params.onUpdate({ view: liveView, tasks: liveTaskState.tasks });
+    },
+    { sessionId: params.session.id, afterSeq: -1 },
+  );
+
+  const unsubStalls: Unsubscribe = observeStalls(params.session, {
+    stallAfterMs: params.stallAfterMs,
+    onStall(info: StallInfo): void {
+      if (!disposed) {
+        params.onStall(info);
+      }
+    },
+  });
+
+  return {
+    session: params.session,
+    updatedRecord,
+    teardown: async (reason: string): Promise<void> => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      unsubStalls();
+      unsubEvents();
+      voyage.end(reason);
+      await params.session.dispose();
+    },
+  };
+}
+
+export async function openFreshSession(
+  runtime: Runtime,
+  installation: AvailableInstallation,
+  input: OpenNewSessionInput,
+  approvalPolicy: ApprovalPolicy,
+): Promise<{
+  readonly session: Session;
+  readonly record: StoredSessionRecord;
+  readonly baseView: SessionView;
+  readonly baseTasks: TaskMap;
+}> {
+  const sessionOptions = buildSessionOptions(runtime, installation, {
+    cwd: input.cwd,
+    ...(input.model === undefined ? {} : { model: input.model }),
+    ...(input.effort === undefined ? {} : { effort: input.effort }),
+    ...(input.serviceTier === undefined ? {} : { serviceTier: input.serviceTier }),
+    approvalPolicy,
+  });
+  const session = await runtime.session(installation, sessionOptions);
+  const now = new Date().toISOString();
+  const record: StoredSessionRecord = {
+    id: randomUUID(),
+    runtimeId: runtime.id,
+    nativeSessionId: session.id,
+    cwd: input.cwd,
+    title: input.title ?? "New session",
+    ...(input.model === undefined ? {} : { model: input.model }),
+    ...(input.effort === undefined ? {} : { effort: input.effort }),
+    ...(input.serviceTier === undefined ? {} : { serviceTier: input.serviceTier }),
+    createdAt: now,
+    updatedAt: now,
+    voyageFiles: [],
+  };
+  return {
+    session,
+    record,
+    baseView: initialSessionView(),
+    baseTasks: initialTaskState().tasks,
+  };
+}
+
+export async function openResumedSession(
+  runtime: Runtime,
+  installation: AvailableInstallation,
+  stored: StoredSessionRecord,
+  targetCwd: string,
+  approvalPolicy: ApprovalPolicy,
+): Promise<
+  | {
+      readonly ok: true;
+      readonly session: Session;
+      readonly view: SessionView;
+      readonly tasks: TaskMap;
+    }
+  | {
+      readonly ok: false;
+      readonly error: unknown;
+      readonly view: SessionView;
+      readonly tasks: TaskMap;
+    }
+> {
+  const hydrated = replayVoyages(stored.voyageFiles);
+  const sessionOptions = buildSessionOptions(runtime, installation, {
+    cwd: targetCwd,
+    resume: stored.nativeSessionId,
+    ...(stored.model === undefined ? {} : { model: stored.model }),
+    ...(stored.effort === undefined ? {} : { effort: stored.effort }),
+    ...(stored.serviceTier === undefined ? {} : { serviceTier: stored.serviceTier }),
+    approvalPolicy,
+  });
+  try {
+    const session = await runtime.session(installation, sessionOptions);
+    return { ok: true, session, view: hydrated.view, tasks: hydrated.tasks };
+  } catch (error) {
+    return { ok: false, error, view: hydrated.view, tasks: hydrated.tasks };
+  }
+}
+
+export async function probeRuntimeSummary(
+  runtime: Runtime,
+  installations: Map<string, AvailableInstallation>,
+): Promise<RuntimeProbeSummary> {
+  const installation = await probeInstallation(runtime);
+  if (installation.kind !== "available") {
+    installations.delete(runtime.id);
+    return {
+      id: runtime.id,
+      name: runtime.brand.name,
+      ...(runtime.minVersion === undefined ? {} : { minVersion: runtime.minVersion }),
+      installation,
+    };
+  }
+  installations.set(runtime.id, installation);
+  const versionAdvice =
+    installation.via === "executable" && installation.version !== undefined
+      ? checkSuggestedVersion(runtime.id, installation.version)
+      : null;
+  const authStatus =
+    runtime.authStatus === undefined ? undefined : await runtime.authStatus(installation);
+  return {
+    id: runtime.id,
+    name: runtime.brand.name,
+    ...(runtime.minVersion === undefined ? {} : { minVersion: runtime.minVersion }),
+    installation,
+    ...(versionAdvice === null ? {} : { versionAdvice }),
+    ...(authStatus === undefined ? {} : { authStatus }),
+  };
+}
