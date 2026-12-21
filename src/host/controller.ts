@@ -1,0 +1,294 @@
+import type { AuthStatus, ListModelsResult, Session } from "@botiverse/oar";
+import type { AvailableInstallation, Runtime } from "@botiverse/oar/capabilities";
+import { initialSessionView, initialTaskState, type SessionView, type TaskMap } from "@botiverse/oar/observe";
+import {
+  createSessionIndexStore,
+  type ApprovalPolicy,
+  type StoredSessionRecord,
+  type UserPreferences,
+} from "../storage/index.js";
+import { describeEffectiveCapabilities } from "./capabilities.js";
+import { createDefaultRuntimeCatalog } from "./catalog.js";
+import { createLoginFlowController } from "./login-flow.js";
+import { createSessionActions } from "./session-actions.js";
+import {
+  attachLiveSession,
+  openFreshSession,
+  openResumedSession,
+  probeRuntimeSummary,
+  type LiveSessionAttachment,
+} from "./session-bridge.js";
+import {
+  SerialQueue,
+  classifyOpenError,
+  installationUnavailableReason,
+  probeInstallation,
+  type HostController,
+  type HostControllerOptions,
+  type HostError,
+  type HostListener,
+  type HostSnapshot,
+  type OpenNewSessionInput,
+  type ResumeSessionInput,
+  type RuntimeProbeSummary,
+} from "./types.js";
+
+const DEFAULT_STALL_AFTER_MS = 20_000;
+
+export function createHostController(options: HostControllerOptions = {}): HostController {
+  const catalog = options.catalog ?? createDefaultRuntimeCatalog();
+  const store = options.store ?? createSessionIndexStore(options.stateDir);
+  const stallAfterMs = options.stallAfterMs ?? DEFAULT_STALL_AFTER_MS;
+  const recorderName = options.recorderName ?? "oar-tui";
+  const loginFlow = createLoginFlowController();
+  const serial = new SerialQueue();
+
+  const listeners = new Set<HostListener>();
+  const installations = new Map<string, AvailableInstallation>();
+  let activeAttachment: LiveSessionAttachment | null = null;
+
+  let snapshot: HostSnapshot = {
+    mode: "idle",
+    runtimeId: null,
+    activeRecord: null,
+    view: initialSessionView(),
+    tasks: initialTaskState().tasks,
+    capabilities: null,
+    stall: null,
+    error: null,
+    preferences: store.readPreferences(),
+    sessions: store.listSessions(),
+    runtimes: [],
+    loginFlow: loginFlow.getState(),
+  };
+
+  const emit = (patch: Partial<HostSnapshot>): void => {
+    snapshot = { ...snapshot, ...patch };
+    for (const listener of listeners) {
+      listener(snapshot);
+    }
+  };
+
+  loginFlow.subscribe((loginState) => {
+    emit({ loginFlow: loginState });
+  });
+
+  const requireRuntime = (runtimeId: string): Runtime => {
+    const runtime = catalog.get(runtimeId);
+    if (runtime === undefined) {
+      const error: HostError = {
+        kind: "runtime_not_found",
+        message: `Unknown runtime: ${runtimeId}`,
+        runtimeId,
+      };
+      emit({ error });
+      throw new Error(error.message);
+    }
+    return runtime;
+  };
+
+  const resolveAvailableInstallation = async (runtime: Runtime): Promise<AvailableInstallation> => {
+    const cached = installations.get(runtime.id);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const installation = await probeInstallation(runtime);
+    if (installation.kind !== "available") {
+      const error: HostError = {
+        kind: "runtime_unavailable",
+        message: `${runtime.brand.name} is not available: ${installationUnavailableReason(installation)}`,
+        runtimeId: runtime.id,
+      };
+      emit({ error });
+      throw new Error(error.message);
+    }
+    installations.set(runtime.id, installation);
+    return installation;
+  };
+
+  const teardownActive = async (reason: string): Promise<void> => {
+    const current = activeAttachment;
+    activeAttachment = null;
+    if (current !== null) {
+      await current.teardown(reason);
+    }
+  };
+
+  const mountLiveSession = (
+    runtime: Runtime,
+    installation: AvailableInstallation,
+    session: Session,
+    record: StoredSessionRecord,
+    baseView: SessionView,
+    baseTasks: TaskMap,
+    openIndex: number,
+  ): StoredSessionRecord => {
+    const attachment = attachLiveSession({
+      runtime, session, record, baseView, baseTasks, openIndex,
+      store, recorderName, stallAfterMs,
+      onUpdate(update): void {
+        emit({ view: update.view, tasks: update.tasks, stall: null });
+      },
+      onStall(info): void {
+        emit({ stall: info });
+      },
+    });
+    activeAttachment = attachment;
+
+    const nextPrefs: UserPreferences = {
+      ...snapshot.preferences,
+      defaultRuntimeId: runtime.id,
+      lastSessionId: attachment.updatedRecord.id,
+    };
+    store.writePreferences(nextPrefs);
+
+    emit({
+      mode: "live",
+      runtimeId: runtime.id,
+      activeRecord: attachment.updatedRecord,
+      view: baseView,
+      tasks: baseTasks,
+      capabilities: describeEffectiveCapabilities(runtime, installation, session),
+      stall: null,
+      error: null,
+      preferences: nextPrefs,
+      sessions: store.listSessions(),
+    });
+    return attachment.updatedRecord;
+  };
+
+  const actions = createSessionActions({
+    getSession: (): Session | null => activeAttachment?.session ?? null,
+    getSnapshot: (): HostSnapshot => snapshot,
+    store,
+    emit,
+  });
+
+  return {
+    catalog,
+    store,
+    loginFlow,
+    ...actions,
+    getSnapshot: (): HostSnapshot => snapshot,
+    subscribe: (listener: HostListener): (() => void) => {
+      listeners.add(listener);
+      return (): void => {
+        listeners.delete(listener);
+      };
+    },
+
+    probeRuntimes: async (): Promise<readonly RuntimeProbeSummary[]> => {
+      const results = await Promise.all(
+        catalog.list().map(async (runtime) => {
+          const summary = await probeRuntimeSummary(runtime, installations);
+          return summary;
+        }),
+      );
+      emit({ runtimes: results });
+      return results;
+    },
+
+    checkAuth: async (runtimeId: string): Promise<AuthStatus> => {
+      const runtime = requireRuntime(runtimeId);
+      const installation = await resolveAvailableInstallation(runtime);
+      if (runtime.authStatus === undefined) {
+        return { kind: "unknown", detail: "Runtime does not expose authStatus." };
+      }
+      const status = await runtime.authStatus(installation);
+      const nextRuntimes: RuntimeProbeSummary[] = [];
+      for (const entry of snapshot.runtimes) {
+        nextRuntimes.push(entry.id === runtimeId ? { ...entry, authStatus: status } : entry);
+      }
+      emit({ runtimes: nextRuntimes });
+      return status;
+    },
+
+    listModels: async (runtimeId: string, cwd: string): Promise<ListModelsResult> => {
+      const runtime = requireRuntime(runtimeId);
+      const installation = await resolveAvailableInstallation(runtime);
+      if (runtime.listModels === undefined) {
+        return { kind: "unsupported", reason: `${runtime.brand.name} does not expose listModels.` };
+      }
+      const result = await runtime.listModels(installation, { cwd });
+      return result;
+    },
+
+    openNewSession: async (input: OpenNewSessionInput): Promise<StoredSessionRecord> => {
+      const result = await serial.run(async () => {
+        const runtime = requireRuntime(input.runtimeId);
+        const installation = await resolveAvailableInstallation(runtime);
+        await teardownActive("switch_session");
+        try {
+          const opened = await openFreshSession(
+            runtime,
+            installation,
+            input,
+            snapshot.preferences.approvalPolicy,
+          );
+          return mountLiveSession(
+            runtime, installation, opened.session, opened.record, opened.baseView, opened.baseTasks, 0,
+          );
+        } catch (error) {
+          emit({ mode: "idle", error: classifyOpenError(error, runtime.id) });
+          throw error;
+        }
+      });
+      return result;
+    },
+
+    resumeStoredSession: async (input: ResumeSessionInput): Promise<StoredSessionRecord> => {
+      const result = await serial.run(async () => {
+        const stored = store.getSession(input.storedId);
+        if (stored === undefined) {
+          const error: HostError = {
+            kind: "session_not_found",
+            message: `Stored session not found: ${input.storedId}`,
+          };
+          emit({ error });
+          throw new Error(error.message);
+        }
+
+        const runtime = requireRuntime(stored.runtimeId);
+        const installation = await resolveAvailableInstallation(runtime);
+        await teardownActive("resume_session");
+
+        const targetCwd = input.overrideCwd ?? stored.cwd;
+        const outcome = await openResumedSession(
+          runtime, installation, stored, targetCwd, snapshot.preferences.approvalPolicy,
+        );
+        if (outcome.ok) {
+          return mountLiveSession(
+            runtime, installation, outcome.session, { ...stored, cwd: targetCwd },
+            outcome.view, outcome.tasks, stored.voyageFiles.length,
+          );
+        }
+        emit({
+          mode: "readonly_replay",
+          runtimeId: runtime.id,
+          activeRecord: stored,
+          view: outcome.view,
+          tasks: outcome.tasks,
+          capabilities: describeEffectiveCapabilities(runtime, installation),
+          stall: null,
+          error: classifyOpenError(outcome.error, runtime.id, stored.cwd),
+        });
+        return stored;
+      });
+      return result;
+    },
+
+    setApprovalPolicy: (policy: ApprovalPolicy): void => {
+      const next: UserPreferences = { ...snapshot.preferences, approvalPolicy: policy };
+      store.writePreferences(next);
+      emit({ preferences: next });
+    },
+
+    dispose: async (reason = "host_dispose"): Promise<void> => {
+      await serial.run(async () => {
+        loginFlow.cancel();
+        await teardownActive(reason);
+        emit({ mode: "idle", capabilities: null, stall: null });
+      });
+    },
+  };
+}
