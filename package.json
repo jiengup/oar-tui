@@ -1,0 +1,40 @@
+{
+  "name": "oar-tui",
+  "version": "0.1.0",
+  "description": "Engineering-grade OpenTUI terminal interface for @botiverse/oar (MVP: Codex & Antigravity)",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.4.0"
+  },
+  "bin": {
+    "oar-tui": "./bin/oar-tui.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsrs --noEmit",
+    "lint": "oxlint --type-aware --deny-warnings src tests vitest.config.ts",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build",
+    "start": "node --experimental-ffi --disable-warning=ExperimentalWarning ./bin/oar-tui.mjs"
+  },
+  "dependencies": {
+    "@botiverse/oar": "^0.156.0",
+    "@opentui/core": "0.9.19",
+    "@opentui/keymap": "0.9.19",
+    "@opentui/solid": "0.9.19",
+    "solid-js": "1.9.16"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.7",
+    "@babel/preset-typescript": "7.27.1",
+    "@types/node": "^26.2.0",
+    "babel-preset-solid": "1.9.16",
+    "esbuild": "^0.28.2",
+    "oxlint": "^1.79.0",
+    "oxlint-tsgolint": "^7.0.2001",
+    "tsrs": "0.20.0-ts7.1.0-beta",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.11"
+  }
+}
