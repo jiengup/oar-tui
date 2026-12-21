@@ -1,0 +1,32 @@
+import { render } from "@opentui/solid";
+import { createHostController } from "../host/index.js";
+import { OarTuiApp } from "./app.js";
+
+export interface MountOarTuiOptions {
+  readonly cwd: string;
+  readonly runtimeId?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly resumeId?: string;
+  readonly approvals?: "host" | "auto";
+}
+
+export async function mountOarTui(options: MountOarTuiOptions): Promise<void> {
+  const host = createHostController();
+  if (options.approvals !== undefined) {
+    host.setApprovalPolicy(options.approvals);
+  }
+  await render(
+    () => (
+      <OarTuiApp
+        host={host}
+        cwd={options.cwd}
+        {...(options.runtimeId === undefined ? {} : { initialRuntimeId: options.runtimeId })}
+        {...(options.model === undefined ? {} : { initialModel: options.model })}
+        {...(options.effort === undefined ? {} : { initialEffort: options.effort })}
+        {...(options.resumeId === undefined ? {} : { initialResumeId: options.resumeId })}
+      />
+    ),
+    { targetFps: 60 },
+  );
+}
