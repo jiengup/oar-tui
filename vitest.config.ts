@@ -36,7 +36,7 @@ export default defineConfig({
     execArgv: ["--experimental-ffi", "--disable-warning=ExperimentalWarning"],
     server: {
       deps: {
-        inline: [/solid-js/u, /@opentui\/solid/u],
+        inline: [/solid-js/u, /@opentui\/solid/u, /@opentui\/keymap/u],
       },
     },
     testTimeout: 30_000,
