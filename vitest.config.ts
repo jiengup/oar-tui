@@ -34,6 +34,11 @@ export default defineConfig({
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
     pool: "forks",
     execArgv: ["--experimental-ffi", "--disable-warning=ExperimentalWarning"],
+    server: {
+      deps: {
+        inline: [/solid-js/u, /@opentui\/solid/u],
+      },
+    },
     testTimeout: 30_000,
     update: process.env.CI === undefined ? "all" : "none",
   },

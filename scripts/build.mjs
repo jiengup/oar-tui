@@ -1,9 +1,12 @@
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import * as esbuild from "esbuild";
 import { transformOpenTuiTsx } from "./solid-transform.mjs";
 
 const rootDir = path.resolve(import.meta.dirname, "..");
+const require = createRequire(import.meta.url);
+const solidStoreClientPath = require.resolve("solid-js/store/dist/store.js");
 
 /** @type {import("esbuild").Plugin} */
 const solidUniversalPlugin = {
@@ -14,7 +17,9 @@ const solidUniversalPlugin = {
         return { path: "solid-js/dist/solid.js", external: true };
       }
       if (args.path === "solid-js/store") {
-        return { path: "solid-js/store/dist/store.js", external: true };
+        // Bundle solid-js/store so its internal `solid-js` import is rewritten
+        // to `solid-js/dist/solid.js` instead of Node's SSR `server.js`.
+        return { path: solidStoreClientPath };
       }
       return undefined;
     });

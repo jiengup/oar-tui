@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const isBun = typeof process.versions.bun === "string";
 
@@ -36,6 +36,27 @@ if (!isBun) {
     );
     process.exit(result.status ?? 1);
   }
+
+  // Ensure every module (including solid-js/store and @opentui/solid) resolves
+  // to SolidJS's client reactive runtime rather than Node's SSR server.js.
+  const { createRequire, registerHooks } = await import("node:module");
+  const require = createRequire(import.meta.url);
+  const solidClientUrl = pathToFileURL(require.resolve("solid-js/dist/solid.js")).href;
+  const solidStoreClientUrl = pathToFileURL(
+    require.resolve("solid-js/store/dist/store.js"),
+  ).href;
+
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "solid-js") {
+        return { shortCircuit: true, url: solidClientUrl };
+      }
+      if (specifier === "solid-js/store") {
+        return { shortCircuit: true, url: solidStoreClientUrl };
+      }
+      return nextResolve(specifier, context);
+    },
+  });
 }
 
 const { runCli } = await import("../dist/index.js");
