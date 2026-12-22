@@ -1,7 +1,8 @@
 import type { ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
-import { Show, type JSX } from "solid-js";
-import type { HostSnapshot } from "../../host/index.js";
+import { createEffect, Show, type JSX } from "solid-js";
+import type { HostController, HostSnapshot } from "../../host/index.js";
 import type { TranscriptStore } from "../../projection/index.js";
+import { InteractiveDock } from "../components/dock/interactive-dock.js";
 import {
   PromptTextarea,
   type PromptComposerHandle,
@@ -30,6 +31,8 @@ export interface SessionRouteProps {
   readonly onWithdrawInput: (inputId: string) => void | Promise<void>;
   readonly onEditInput: (inputId: string, text: string) => void | Promise<void>;
   readonly onStopTask: (taskId: string) => void | Promise<void>;
+  readonly onAnswerApproval?: HostController["answerApproval"];
+  readonly onAnswerQuestion?: HostController["answerQuestion"];
   readonly composerRef?: (handle: PromptComposerHandle) => void;
   readonly scrollboxRef?: (el: ScrollBoxRenderable) => void;
   readonly interactiveDock?: JSX.Element;
@@ -51,6 +54,18 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
   const canWithdraw = (): boolean => props.snapshot.capabilities?.canWithdraw === true;
   const canStopTask = (): boolean => props.snapshot.capabilities?.canStopTask === true;
   const stallLabel = (): string | null => formatStallBanner(props.snapshot);
+  const hasInteractiveDock = (): boolean =>
+    props.store.pendingApprovals.length > 0 || props.store.pendingQuestions.length > 0;
+  const composerFocused = (): boolean => props.focused && !hasInteractiveDock();
+  let composerHandle: PromptComposerHandle | null = null;
+
+  createEffect(() => {
+    if (composerFocused()) {
+      composerHandle?.focus();
+    } else {
+      composerHandle?.blur();
+    }
+  });
 
   const headerTitle = (): string => {
     const title = props.snapshot.activeRecord?.title ?? "Session";
@@ -152,7 +167,22 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
           }}
         />
 
-        <Show when={props.interactiveDock !== undefined}>
+        <Show
+          when={props.interactiveDock !== undefined}
+          fallback={
+            <InteractiveDock
+              pendingApprovals={props.store.pendingApprovals}
+              pendingQuestions={props.store.pendingQuestions}
+              focused={props.focused}
+              {...(props.onAnswerApproval === undefined
+                ? {}
+                : { onAnswerApproval: props.onAnswerApproval })}
+              {...(props.onAnswerQuestion === undefined
+                ? {}
+                : { onAnswerQuestion: props.onAnswerQuestion })}
+            />
+          }
+        >
           {props.interactiveDock}
         </Show>
 
@@ -168,10 +198,13 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
 
         <PromptTextarea
           placeholder={composerPlaceholder()}
-          focused={props.focused}
+          focused={composerFocused()}
           disabled={props.snapshot.mode === "readonly_replay"}
           onSubmit={props.onSubmitPrompt}
-          {...(props.composerRef === undefined ? {} : { handleRef: props.composerRef })}
+          handleRef={(handle) => {
+            composerHandle = handle;
+            props.composerRef?.(handle);
+          }}
         />
       </box>
     </box>
