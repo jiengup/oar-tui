@@ -4,6 +4,7 @@ import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import type { HostController, HostSnapshot, LoginFlowState, RuntimeProbeSummary } from "../../../host/index.js";
 import { DialogFrame } from "../../primitives/index.js";
 import { useTheme } from "../../theme.js";
+import { DialogList, handleListKey } from "./navigation.js";
 
 export interface RuntimeLoginDialogProps {
   readonly host: HostController;
@@ -12,6 +13,7 @@ export interface RuntimeLoginDialogProps {
   readonly autoStartLogin?: boolean;
   readonly onSelectRuntime: (runtimeId: string) => void;
   readonly onCopyText: (text: string, label: string) => void;
+  readonly onBack: () => void;
   readonly onClose: () => void;
 }
 
@@ -71,7 +73,7 @@ export function RuntimeLoginDialog(props: RuntimeLoginDialogProps): JSX.Element 
   const handleClose = (): void => {
     const status = loginState().status;
     if (status === "running" || status === "awaiting_input") {
-      props.host.loginFlow.cancel();
+      props.host.loginFlow.reset();
     }
     props.onClose();
   };
@@ -92,21 +94,32 @@ export function RuntimeLoginDialog(props: RuntimeLoginDialogProps): JSX.Element 
     }
   };
 
+  const back = (): void => {
+    if (loginState().status !== "idle") {
+      props.host.loginFlow.reset();
+      setSelectOptionIdx(0);
+      setPromptInput("");
+    } else {
+      props.onBack();
+    }
+  };
+
   useKeyboard((key) => {
     const prompt = loginState().pendingPrompt;
     if (prompt !== null) {
       if (prompt.kind === "select") {
-        const len = prompt.options.length;
-        if (key.name === "down" && len > 0) {
-          key.preventDefault();
-          setSelectOptionIdx((prev) => (prev + 1) % len);
-        } else if (key.name === "up" && len > 0) {
-          key.preventDefault();
-          setSelectOptionIdx((prev) => (prev - 1 + len) % len);
-        } else if (key.name === "return" || key.name === "enter") {
-          key.preventDefault();
-          submitPromptValue(prompt);
-        }
+        handleListKey(key, {
+          length: prompt.options.length,
+          index: selectOptionIdx(),
+          move: (index) => { setSelectOptionIdx(index); },
+          choose: () => { submitPromptValue(prompt); },
+          back,
+        });
+        return;
+      }
+      if (key.name === "left") {
+        key.preventDefault();
+        back();
         return;
       }
       if (key.name === "return" || key.name === "enter") {
@@ -116,7 +129,7 @@ export function RuntimeLoginDialog(props: RuntimeLoginDialogProps): JSX.Element 
         key.preventDefault();
         setPromptInput((prev) => prev.slice(0, -1));
       } else if (
-        key.sequence.length > 0 &&
+        key.sequence.length > 0 && !key.sequence.startsWith("\u001B") &&
         !key.ctrl &&
         !key.meta &&
         key.super !== true &&
@@ -130,26 +143,22 @@ export function RuntimeLoginDialog(props: RuntimeLoginDialogProps): JSX.Element 
     }
 
     const list = runtimes();
-    if (key.name === "down" && list.length > 0) {
-      key.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % list.length);
-    } else if (key.name === "up" && list.length > 0) {
-      key.preventDefault();
-      setSelectedIndex((prev) => (prev - 1 + list.length) % list.length);
-    } else if (key.name === "return" || key.name === "enter") {
-      key.preventDefault();
-      const target = list[selectedIndex()];
-      if (target !== undefined) {
-        props.onSelectRuntime(target.id);
-        props.onClose();
-      }
-    } else if (key.sequence === "l" && !key.ctrl && !key.meta) {
-      key.preventDefault();
-      const target = list[selectedIndex()];
-      if (target !== undefined) {
-        void startLoginFor(target.id);
-      }
-    }
+    const target = list[selectedIndex()];
+    handleListKey(key, {
+      length: list.length,
+      index: selectedIndex(),
+      move: (index) => { setSelectedIndex(index); },
+      back,
+      choose: () => {
+        if (target !== undefined) {
+          props.onSelectRuntime(target.id);
+          props.onClose();
+        }
+      },
+      forward: () => {
+        if (target !== undefined) { void startLoginFor(target.id); }
+      },
+    });
   });
 
   const renderPrompt = (prompt: ProviderLoginPrompt): JSX.Element => {
@@ -196,42 +205,47 @@ export function RuntimeLoginDialog(props: RuntimeLoginDialogProps): JSX.Element 
   return (
     <DialogFrame
       title="Runtimes & Login"
-      subtitle="Up/Down + Enter to switch runtime · Press l to login"
+      subtitle={loginState().pendingPrompt === null
+        ? "↑↓/jk move · ←/h back · →/l login · Enter switch"
+        : (loginState().pendingPrompt?.kind === "select"
+          ? "↑↓/jk move · ←/h back · →/l/Enter choose"
+          : "Type a value · Enter submit · ← back")}
       onClose={handleClose}
     >
-      <box flexDirection="column">
-        <For each={runtimes()}>
-          {(rt, idx) => {
-            const isSelected = (): boolean => idx() === selectedIndex();
-            const isActive = (): boolean => rt.id === props.selectedRuntimeId;
-            return (
-              <box
-                flexDirection="row"
-                justifyContent="space-between"
-                paddingLeft={1}
-                paddingRight={1}
-                backgroundColor={isSelected() ? palette().selectionBg : palette().surfaceElevated}
+      <DialogList items={runtimes()} index={selectedIndex()}>
+        {(rt, isSelected) => {
+          const isActive = (): boolean => rt.id === props.selectedRuntimeId;
+          return (
+            <box
+              flexDirection="row"
+              justifyContent="space-between"
+              paddingLeft={1}
+              paddingRight={1}
+              backgroundColor={isSelected() ? palette().selectionBg : palette().surfaceElevated}
+            >
+              <text
+                height={1}
+                truncate={true}
+                fg={isSelected() ? palette().selectionFg : palette().fg}
+                onMouseUp={() => {
+                  props.onSelectRuntime(rt.id);
+                  props.onClose();
+                }}
               >
-                <text
-                  fg={isSelected() ? palette().selectionFg : palette().fg}
-                  onMouseUp={() => {
-                    props.onSelectRuntime(rt.id);
-                    props.onClose();
-                  }}
-                >
-                  {formatRuntimeLine(rt, isActive(), isSelected())}
-                </text>
-                <text
-                  fg={isSelected() ? palette().selectionFg : palette().accent}
-                  onMouseUp={() => { void startLoginFor(rt.id); }}
-                >
-                  [Login]
-                </text>
-              </box>
-            );
-          }}
-        </For>
-      </box>
+                {formatRuntimeLine(rt, isActive(), isSelected())}
+              </text>
+              <text
+                height={1}
+                truncate={true}
+                fg={isSelected() ? palette().selectionFg : palette().accent}
+                onMouseUp={() => { void startLoginFor(rt.id); }}
+              >
+                [Login]
+              </text>
+            </box>
+          );
+        }}
+      </DialogList>
 
       <Show when={loginError() !== null}>
         <text fg={palette().error}>{loginError() ?? ""}</text>

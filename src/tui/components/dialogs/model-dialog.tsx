@@ -1,9 +1,10 @@
 import type { ListModelsResult, ModelEntry } from "@botiverse/oar";
 import { useKeyboard } from "@opentui/solid";
-import { createMemo, createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { batch, createMemo, createSignal, onMount, Show, type JSX } from "solid-js";
 import type { HostController } from "../../../host/index.js";
 import { DialogFrame } from "../../primitives/index.js";
 import { useTheme } from "../../theme.js";
+import { DialogList, handleListKey } from "./navigation.js";
 
 export interface ModelSelectionResult {
   readonly model: string;
@@ -20,6 +21,7 @@ export interface ModelDialogProps {
   readonly currentServiceTier?: string;
   readonly onApply: (selection: ModelSelectionResult) => void | Promise<void>;
   readonly onOpenLogin: () => void;
+  readonly onBack: () => void;
   readonly onClose: () => void;
 }
 
@@ -48,27 +50,22 @@ function SimpleOptionList(props: {
 }): JSX.Element {
   const { palette } = useTheme();
   return (
-    <box flexDirection="column">
-      <For each={props.options}>
-        {(opt, idx) => {
-          const isSelected = (): boolean => idx() === props.selectedIndex;
-          return (
-            <box
-              paddingLeft={1}
-              paddingRight={1}
-              backgroundColor={isSelected() ? palette().selectionBg : palette().surfaceElevated}
-              onMouseUp={() => {
-                props.onChoose(opt);
-              }}
-            >
-              <text fg={isSelected() ? palette().selectionFg : palette().fg}>
-                {`${isSelected() ? "▸ " : "  "}${opt}${opt === props.defaultOption ? " (default)" : ""}`}
-              </text>
-            </box>
-          );
-        }}
-      </For>
-    </box>
+    <DialogList items={props.options} index={props.selectedIndex}>
+      {(opt, isSelected) => (
+        <box
+          paddingLeft={1}
+          paddingRight={1}
+          backgroundColor={isSelected() ? palette().selectionBg : palette().surfaceElevated}
+          onMouseUp={() => {
+            props.onChoose(opt);
+          }}
+        >
+          <text height={1} truncate={true} fg={isSelected() ? palette().selectionFg : palette().fg}>
+            {`${isSelected() ? "▸ " : "  "}${opt}${opt === props.defaultOption ? " (default)" : ""}`}
+          </text>
+        </box>
+      )}
+    </DialogList>
   );
 }
 
@@ -78,7 +75,7 @@ export function ModelDialog(props: ModelDialogProps): JSX.Element {
   const [step, setStep] = createSignal<PickerStep>("model");
   const [selectedIndex, setSelectedIndex] = createSignal(0);
   const [chosenModel, setChosenModel] = createSignal<ModelEntry | null>(null);
-  const [chosenEffort, setChosenEffort] = createSignal<string | undefined>(props.currentEffort);
+  const [chosenEffort, setChosenEffort] = createSignal<string | undefined>();
 
   const loadModels = async (): Promise<void> => {
     setLoadState({ kind: "loading" });
@@ -107,12 +104,9 @@ export function ModelDialog(props: ModelDialogProps): JSX.Element {
   const effortOptions = createMemo<readonly string[]>(() => chosenModel()?.effortLevels ?? []);
   const tierOptions = createMemo<readonly string[]>(() => chosenModel()?.serviceTiers ?? []);
 
-  const currentListLength = (): number => {
-    const s = step();
-    if (s === "model") {
-      return models().length;
-    }
-    return s === "effort" ? effortOptions().length : tierOptions().length;
+  const currentList = (): readonly ModelEntry[] | readonly string[] => {
+    if (step() === "model") { return models(); }
+    return step() === "effort" ? effortOptions() : tierOptions();
   };
 
   const finish = (modelId: string, effort?: string, serviceTier?: string): void => {
@@ -129,6 +123,7 @@ export function ModelDialog(props: ModelDialogProps): JSX.Element {
       return;
     }
     setChosenModel(entry);
+    setChosenEffort(undefined);
     if (entry.effortLevels !== undefined && entry.effortLevels.length > 0) {
       const idx = entry.defaultEffort === undefined ? 0 : Math.max(0, entry.effortLevels.indexOf(entry.defaultEffort));
       setSelectedIndex(idx);
@@ -166,45 +161,66 @@ export function ModelDialog(props: ModelDialogProps): JSX.Element {
     }
   };
 
-  useKeyboard((key) => {
-    const len = currentListLength();
-    if (key.name === "down" && len > 0) {
-      key.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % len);
-    } else if (key.name === "up" && len > 0) {
-      key.preventDefault();
-      setSelectedIndex((prev) => (prev - 1 + len) % len);
-    } else if (key.name === "backspace" && step() !== "model") {
-      key.preventDefault();
+  const goBack = (): void => {
+    const model = chosenModel();
+    if (step() === "model" || model === null) {
+      props.onBack();
+    } else if (step() === "tier" && effortOptions().length > 0) {
+      setStep("effort");
+      const index = effortOptions().indexOf(chosenEffort() ?? "");
+      setSelectedIndex(Math.max(0, index));
+    } else {
       setStep("model");
-      setSelectedIndex(0);
-    } else if ((key.name === "return" || key.name === "enter") && len > 0) {
-      key.preventDefault();
-      const idx = Math.min(selectedIndex(), len - 1);
-      const s = step();
-      if (s === "model") {
-        const entry = models()[idx];
-        if (entry !== undefined) { selectModel(entry); }
-      } else if (s === "effort") {
-        const effort = effortOptions()[idx];
-        if (effort !== undefined) { selectEffort(effort); }
-      } else {
-        const tier = tierOptions()[idx];
-        if (tier !== undefined) { selectTier(tier); }
-      }
+      setSelectedIndex(Math.max(0, models().indexOf(model)));
     }
+  };
+
+  const choose = (): void => {
+    const idx = selectedIndex();
+    const state = loadState();
+    if (state.kind === "loaded" && state.result.kind === "unauthenticated") {
+      props.onOpenLogin();
+    } else if (step() === "model") {
+      const entry = models()[idx];
+      if (entry !== undefined) { selectModel(entry); }
+    } else if (step() === "effort") {
+      const effort = effortOptions()[idx];
+      if (effort !== undefined) { selectEffort(effort); }
+    } else {
+      const tier = tierOptions()[idx];
+      if (tier !== undefined) { selectTier(tier); }
+    }
+  };
+
+  useKeyboard((key) => {
+    const state = loadState();
+    const login = state.kind === "loaded" && state.result.kind === "unauthenticated";
+    if (key.name === "backspace" && step() !== "model") {
+      key.preventDefault();
+      batch(goBack);
+      return;
+    }
+    handleListKey(key, {
+      length: login ? 1 : currentList().length,
+      index: selectedIndex(),
+      move: (index) => { setSelectedIndex(index); },
+      choose: () => { batch(choose); },
+      back: () => { batch(goBack); },
+    });
   });
 
   const subtitle = (): string => {
     const m = chosenModel();
     const s = step();
     if (s === "model") {
-      return `Runtime: ${props.runtimeId} · Up/Down + Enter to choose`;
+      const total = models().length;
+      const position = total === 0 ? "" : `${selectedIndex() + 1}/${total} · `;
+      return `${position}Runtime: ${props.runtimeId} · ↑↓/jk move · ←/h back · →/l/Enter choose`;
     }
     if (s === "effort") {
-      return `Model: ${m?.displayName ?? m?.id ?? ""} · Select reasoning effort (Backspace to go back)`;
+      return `Select reasoning effort · ←/h back · →/l choose · Model: ${m?.displayName ?? m?.id ?? ""}`;
     }
-    return `Model: ${m?.displayName ?? m?.id ?? ""} · Select service tier (Backspace to go back)`;
+    return `Select service tier · ←/h back · →/l choose · Model: ${m?.displayName ?? m?.id ?? ""}`;
   };
 
   const renderLoaded = (result: ListModelsResult): JSX.Element => {
@@ -223,53 +239,38 @@ export function ModelDialog(props: ModelDialogProps): JSX.Element {
       <Show
         when={step() === "model"}
         fallback={
-          <Show
-            when={step() === "effort"}
-            fallback={
-              <SimpleOptionList
-                options={tierOptions()}
-                selectedIndex={selectedIndex()}
-                defaultOption={chosenModel()?.defaultServiceTier}
-                onChoose={selectTier}
-              />
-            }
-          >
-            <SimpleOptionList
-              options={effortOptions()}
-              selectedIndex={selectedIndex()}
-              defaultOption={chosenModel()?.defaultEffort}
-              onChoose={selectEffort}
-            />
-          </Show>
+          <SimpleOptionList
+            options={step() === "effort" ? effortOptions() : tierOptions()}
+            selectedIndex={selectedIndex()}
+            defaultOption={step() === "effort" ? chosenModel()?.defaultEffort : chosenModel()?.defaultServiceTier}
+            onChoose={step() === "effort" ? selectEffort : selectTier}
+          />
         }
       >
         <Show
           when={result.models.length > 0}
           fallback={<text fg={palette().muted}>No models reported by this runtime.</text>}
         >
-          <box flexDirection="column">
-            <For each={result.models}>
-              {(entry, idx) => {
-                const isSelected = (): boolean => idx() === selectedIndex();
-                const fgColor = (): string => {
-                  if (entry.disabled !== undefined) {
-                    return palette().muted;
-                  }
-                  return isSelected() ? palette().selectionFg : palette().fg;
-                };
-                return (
-                  <box
-                    paddingLeft={1}
-                    paddingRight={1}
-                    backgroundColor={isSelected() ? palette().selectionBg : palette().surfaceElevated}
-                    onMouseUp={() => { selectModel(entry); }}
-                  >
-                    <text fg={fgColor()}>{formatModelLabel(entry, isSelected())}</text>
-                  </box>
-                );
-              }}
-            </For>
-          </box>
+          <DialogList items={result.models} index={selectedIndex()}>
+            {(entry, isSelected) => {
+              const fgColor = (): string => {
+                if (entry.disabled !== undefined) {
+                  return palette().muted;
+                }
+                return isSelected() ? palette().selectionFg : palette().fg;
+              };
+              return (
+                <box
+                  paddingLeft={1}
+                  paddingRight={1}
+                  backgroundColor={isSelected() ? palette().selectionBg : palette().surfaceElevated}
+                  onMouseUp={() => { selectModel(entry); }}
+                >
+                  <text height={1} truncate={true} fg={fgColor()}>{formatModelLabel(entry, isSelected())}</text>
+                </box>
+              );
+            }}
+          </DialogList>
         </Show>
       </Show>
     );

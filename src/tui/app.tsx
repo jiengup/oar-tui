@@ -4,7 +4,7 @@ import type { HostController, HostSnapshot } from "../host/index.js";
 import { createTranscriptStore, projectTranscript, reconcileTranscriptStore } from "../projection/index.js";
 import { ActiveDialogOverlay, type ActiveDialog, type ModelSelectionResult } from "./components/dialogs/index.js";
 import { GlobalKeymapProvider, type KeymapMode } from "./keymap.js";
-import { createClipboardController, createExitLatch, createInterruptLatch, type ExitLatch } from "./primitives/index.js";
+import { createDialogStack, createClipboardController, createExitLatch, createInterruptLatch, type ExitLatch } from "./primitives/index.js";
 import { HomeRoute, SessionRoute, type PromptComposerHandle, type ScrollBoxRenderable, type TranscriptSlotProps } from "./routes/index.js";
 import { buildCommandPaletteItems, dispatchSlashCommand, type SlashCommandContext } from "./slash-commands.js";
 import { createThemeSyntaxStyle, resolveTheme, ThemeProvider, type ThemeMode } from "./theme.js";
@@ -56,11 +56,14 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
   const [themeMode, setThemeMode] = createSignal<ThemeMode>(
     props.initialThemeMode ?? (renderer.themeMode === "light" ? "light" : "dark"),
   );
-  const [activeDialog, setActiveDialog] = createSignal<ActiveDialog>(null);
+  const dialogs = createDialogStack<Exclude<ActiveDialog, null>>(
+    () => { composerHandle?.blur(); },
+    () => { if (route() === "home") { composerHandle?.focus(); } },
+  );
   const [interruptArmed, setInterruptArmed] = createSignal(false);
   const [toast, setToast] = createSignal<string | null>(null);
 
-  const keymapMode = (): KeymapMode => (activeDialog() === null ? "base" : "modal");
+  const keymapMode = (): KeymapMode => (dialogs.active() === null ? "base" : "modal");
   const [transcriptStore, setTranscriptStore] = createTranscriptStore();
   reconcileTranscriptStore(transcriptStore, setTranscriptStore, projectTranscript(initialSnapshot.view, initialSnapshot));
   let composerHandle: PromptComposerHandle | null = null;
@@ -72,8 +75,6 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     if (toastTimer !== null) { clearTimeout(toastTimer); }
     toastTimer = setTimeout(() => { toastTimer = null; setToast(null); }, durationMs);
   };
-  const openDialog = (dialog: Exclude<ActiveDialog, null>): void => { composerHandle?.blur(); setActiveDialog(dialog); };
-  const closeDialog = (): void => { setActiveDialog(null); if (route() === "home") { composerHandle?.focus(); } };
   const toggleTheme = (): void => {
     const next: ThemeMode = themeMode() === "dark" ? "light" : "dark";
     setThemeMode(next);
@@ -163,7 +164,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     selectedServiceTier,
     onRouteHome: () => { setRoute("home"); },
     onRouteSession: () => { setRoute("session"); },
-    onOpenDialog: openDialog,
+    onOpenDialog: dialogs.open,
     onToggleTheme: toggleTheme,
     onExit: async (reason) => { await exitLatch.trigger(reason); },
     showToast,
@@ -214,7 +215,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
           mode: keymapMode,
           onExit: () => { void exitLatch.trigger("ctrl_c"); },
           onEscape: () => { interruptLatch.pressEscape(); },
-          onCommandPalette: () => { openDialog("command"); },
+          onCommandPalette: () => { dialogs.open("command"); },
           onScrollPageUp: () => { scrollbox?.scrollBy(-10); },
           onScrollPageDown: () => { scrollbox?.scrollBy(10); },
         }}
@@ -257,9 +258,9 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
             />
           </Show>
 
-          <Show when={activeDialog() !== null}>
+          <Show when={dialogs.active() !== null}>
             <ActiveDialogOverlay
-              activeDialog={activeDialog()}
+              activeDialog={dialogs.active()}
               host={props.host}
               snapshot={snapshot()}
               cwd={props.cwd}
@@ -278,12 +279,13 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
                 await props.host.resumeStoredSession({ storedId: record.id });
               }}
               onNewSession={async () => { await dispatchSlashCommand("/new", slashContext); }}
-              onOpenLogin={() => { openDialog("login"); }}
+              onOpenLogin={() => { dialogs.open("login"); }}
               onCopyText={(text, label) => {
                 clipboard.copy(text);
                 showToast(`Copied ${label} to clipboard`, 1500);
               }}
-              onClose={closeDialog}
+              onBack={dialogs.back}
+              onClose={dialogs.close}
             />
           </Show>
         </box>

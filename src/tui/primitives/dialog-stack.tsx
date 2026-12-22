@@ -1,6 +1,31 @@
 import { useKeyboard } from "@opentui/solid";
-import { Show, type JSX } from "solid-js";
+import { createSignal, Show, type JSX } from "solid-js";
 import { useTheme } from "../theme.js";
+
+export function createDialogStack<T extends string>(onOpen: () => void, onClose: () => void): {
+  readonly active: () => T | null;
+  readonly open: (dialog: T) => void;
+  readonly back: () => void;
+  readonly close: () => void;
+} {
+  const [stack, setStack] = createSignal<readonly T[]>([]);
+  const close = (): void => {
+    setStack([]);
+    onClose();
+  };
+  return {
+    active: (): T | null => stack().at(-1) ?? null,
+    open: (dialog): void => {
+      onOpen();
+      setStack((prev) => [...prev, dialog]);
+    },
+    back: (): void => {
+      if (stack().length <= 1) { close(); }
+      else { setStack((prev) => prev.slice(0, -1)); }
+    },
+    close,
+  };
+}
 
 export interface DialogFrameProps {
   readonly title: string;
@@ -60,7 +85,7 @@ export function DialogFrame(props: DialogFrameProps): JSX.Element {
         </box>
 
         <Show when={props.subtitle !== undefined && props.subtitle.length > 0}>
-          <text fg={palette().muted}>{props.subtitle ?? ""}</text>
+          <text height={1} flexShrink={0} truncate={true} fg={palette().muted}>{props.subtitle ?? ""}</text>
         </Show>
 
         <box flexDirection="column" flexGrow={1} minHeight={0} gap={1}>
