@@ -9,6 +9,7 @@ import {
 } from "../components/dock/prompt-textarea.js";
 import { QueuedPromptDock } from "../components/dock/queued-dock.js";
 import { TranscriptView } from "../components/transcript/index.js";
+import type { SlashSuggestion } from "../slash-commands.js";
 import { useTheme, type ThemePalette } from "../theme.js";
 
 export interface TranscriptSlotProps {
@@ -27,6 +28,7 @@ export interface SessionRouteProps {
   readonly focused: boolean;
   readonly interruptArmed: boolean;
   readonly toast?: string | null;
+  readonly suggestions: readonly SlashSuggestion[];
   readonly onSubmitPrompt: (text: string) => void | Promise<void>;
   readonly onWithdrawInput: (inputId: string) => void | Promise<void>;
   readonly onEditInput: (inputId: string, text: string) => void | Promise<void>;
@@ -200,6 +202,7 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
           placeholder={composerPlaceholder()}
           focused={composerFocused()}
           disabled={props.snapshot.mode === "readonly_replay"}
+          suggestions={props.suggestions}
           onSubmit={props.onSubmitPrompt}
           handleRef={(handle) => {
             composerHandle = handle;

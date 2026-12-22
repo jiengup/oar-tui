@@ -34,6 +34,16 @@ export function buildCommandPaletteItems(ctx: SlashCommandContext): readonly Com
   ];
 }
 
+export type SlashSuggestion = Pick<CommandPaletteItem, "label" | "description">;
+
+export function buildSlashSuggestions(items: readonly CommandPaletteItem[]): readonly SlashSuggestion[] {
+  return [
+    ...items,
+    { label: "/help", description: "Open the command palette" },
+    { label: "/exit", description: "Exit oar-tui cleanly (alias for /quit)" },
+  ];
+}
+
 export async function dispatchSlashCommand(
   raw: string,
   ctx: SlashCommandContext,

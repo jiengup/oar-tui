@@ -5,6 +5,7 @@ import {
   PromptTextarea,
   type PromptComposerHandle,
 } from "../components/dock/prompt-textarea.js";
+import type { SlashSuggestion } from "../slash-commands.js";
 import { useTheme } from "../theme.js";
 
 export interface HomeRouteProps {
@@ -14,6 +15,7 @@ export interface HomeRouteProps {
   readonly focused: boolean;
   readonly toast?: string | null;
   readonly onSelectRuntime: (runtimeId: string) => void;
+  readonly suggestions: readonly SlashSuggestion[];
   readonly onSubmitPrompt: (text: string) => void | Promise<void>;
   readonly onResumeSession: (record: StoredSessionRecord) => void | Promise<void>;
   readonly composerRef?: (handle: PromptComposerHandle) => void;
@@ -148,6 +150,7 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
       <PromptTextarea
         placeholder={`Start a session with ${props.selectedRuntimeId}... (Enter to send)`}
         focused={props.focused}
+        suggestions={props.suggestions}
         onSubmit={props.onSubmitPrompt}
         {...(props.composerRef === undefined ? {} : { handleRef: props.composerRef })}
       />
