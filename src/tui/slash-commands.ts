@@ -30,7 +30,7 @@ export function buildCommandPaletteItems(ctx: SlashCommandContext): readonly Com
     { id: "theme", label: "/theme", description: "Toggle dark / light theme", run: ctx.onToggleTheme },
     { id: "home", label: "/home", description: "Return to Home view", run: ctx.onRouteHome },
     { id: "abort", label: "/abort", description: "Abort the active turn", run: runSlash("/abort") },
-    { id: "quit", label: "/quit", shortcut: "Ctrl+C", description: "Exit oar-tui cleanly", run: runSlash("/quit") },
+    { id: "quit", label: "/quit", shortcut: "Ctrl+D", description: "Exit oar-tui cleanly", run: runSlash("/quit") },
   ];
 }
 

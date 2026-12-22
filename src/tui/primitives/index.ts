@@ -2,6 +2,8 @@ export { createClipboardController, type ClipboardController, type ClipboardOpti
 export { createDialogStack, DialogFrame, type DialogFrameProps } from "./dialog-stack.js";
 export {
   createExitLatch,
+  formatExitResumeNotice,
+  formatResumeCommand,
   type DestroyableHandle,
   type ExitLatch,
   type ExitLatchDeps,

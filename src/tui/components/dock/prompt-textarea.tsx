@@ -176,7 +176,7 @@ export function PromptTextarea(props: PromptTextareaProps): JSX.Element {
         <text fg={palette().muted}>
           {props.statusHint ?? "Enter: send · Shift+Enter / Ctrl+J: newline · /help"}
         </text>
-        <text fg={palette().muted}>Ctrl+P: commands · Ctrl+C: exit</text>
+        <text fg={palette().muted}>Ctrl+P: commands · Ctrl+C: clear · Ctrl+D: exit</text>
       </box>
     </box>
   );

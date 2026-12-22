@@ -88,3 +88,20 @@ export function createExitLatch(deps: ExitLatchDeps): ExitLatch {
     installSignalHandlers,
   };
 }
+
+export function formatResumeCommand(sessionId: string): string {
+  return `oar-tui --resume ${sessionId}`;
+}
+
+export function formatExitResumeNotice(
+  reason: string,
+  sessionId: string | null | undefined,
+): string | null {
+  if (sessionId === null || sessionId === undefined || sessionId.length === 0) {
+    return null;
+  }
+  if (reason !== "user_quit" && reason !== "ctrl_d") {
+    return null;
+  }
+  return `\nTo resume this session, run:\n  ${formatResumeCommand(sessionId)}\n`;
+}

@@ -1,6 +1,7 @@
 import { render } from "@opentui/solid";
 import { createHostController } from "../host/index.js";
 import { OarTuiApp } from "./app.js";
+import { formatExitResumeNotice } from "./primitives/index.js";
 
 export interface MountOarTuiOptions {
   readonly cwd: string;
@@ -25,8 +26,14 @@ export async function mountOarTui(options: MountOarTuiOptions): Promise<void> {
         {...(options.model === undefined ? {} : { initialModel: options.model })}
         {...(options.effort === undefined ? {} : { initialEffort: options.effort })}
         {...(options.resumeId === undefined ? {} : { initialResumeId: options.resumeId })}
+        onExitComplete={(reason, activeSessionId) => {
+          const notice = formatExitResumeNotice(reason, activeSessionId);
+          if (notice !== null) {
+            process.stdout.write(notice);
+          }
+        }}
       />
     ),
-    { targetFps: 60 },
+    { targetFps: 60, exitOnCtrlC: false },
   );
 }
