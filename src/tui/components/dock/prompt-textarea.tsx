@@ -172,12 +172,9 @@ export function PromptTextarea(props: PromptTextareaProps): JSX.Element {
         onPaste={handlePaste}
         onSubmit={handleSubmit}
       />
-      <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
-        <text fg={palette().muted}>
-          {props.statusHint ?? "Enter: send · Shift+Enter / Ctrl+J: newline · /help"}
-        </text>
-        <text fg={palette().muted}>Ctrl+P: commands · Ctrl+C: clear · Ctrl+D: exit</text>
-      </box>
+      <Show when={props.statusHint !== undefined}>
+        <text fg={palette().muted}>{props.statusHint ?? ""}</text>
+      </Show>
     </box>
   );
 }
