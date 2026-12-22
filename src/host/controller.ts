@@ -2,6 +2,7 @@ import type { AuthStatus, ListModelsResult, LoginOptions, LoginResult, Session }
 import type { AvailableInstallation, Runtime } from "@botiverse/oar/capabilities";
 import { initialSessionView, initialTaskState, type SessionView, type TaskMap } from "@botiverse/oar/observe";
 import {
+  createSessionCache,
   createSessionIndexStore,
   type ApprovalPolicy,
   type StoredSessionRecord,
@@ -13,16 +14,16 @@ import { createLoginFlowController } from "./login-flow.js";
 import { createSessionActions } from "./session-actions.js";
 import {
   attachLiveSession,
+  connectResumedSession,
+  createInstallationCache,
+  loadSessionHistory,
   openFreshSession,
-  openResumedSession,
   probeRuntimeSummary,
   type LiveSessionAttachment,
 } from "./session-bridge.js";
 import {
   SerialQueue,
   classifyOpenError,
-  installationUnavailableReason,
-  probeInstallation,
   type HostController,
   type HostControllerOptions,
   type HostError,
@@ -38,13 +39,14 @@ const DEFAULT_STALL_AFTER_MS = 20_000;
 export function createHostController(options: HostControllerOptions = {}): HostController {
   const catalog = options.catalog ?? createDefaultRuntimeCatalog();
   const store = options.store ?? createSessionIndexStore(options.stateDir);
+  const cache = options.cache ?? createSessionCache({ stateDir: store.stateDir });
   const stallAfterMs = options.stallAfterMs ?? DEFAULT_STALL_AFTER_MS;
   const recorderName = options.recorderName ?? "oar-tui";
   const loginFlow = createLoginFlowController();
   const serial = new SerialQueue();
 
   const listeners = new Set<HostListener>();
-  const installations = new Map<string, AvailableInstallation>();
+  const installationCache = createInstallationCache();
   let activeAttachment: LiveSessionAttachment | null = null;
 
   let snapshot: HostSnapshot = {
@@ -88,30 +90,14 @@ export function createHostController(options: HostControllerOptions = {}): HostC
   };
 
   const resolveAvailableInstallation = async (runtime: Runtime): Promise<AvailableInstallation> => {
-    const cached = installations.get(runtime.id);
-    if (cached !== undefined) {
-      return cached;
-    }
-    const installation = await probeInstallation(runtime);
-    if (installation.kind !== "available") {
-      const error: HostError = {
-        kind: "runtime_unavailable",
-        message: `${runtime.brand.name} is not available: ${installationUnavailableReason(installation)}`,
-        runtimeId: runtime.id,
-      };
-      emit({ error });
-      throw new Error(error.message);
-    }
-    installations.set(runtime.id, installation);
-    return installation;
+    const inst = await installationCache.resolveAvailable(runtime, (error) => { emit({ error }); });
+    return inst;
   };
 
   const teardownActive = async (reason: string): Promise<void> => {
     const current = activeAttachment;
     activeAttachment = null;
-    if (current !== null) {
-      await current.teardown(reason);
-    }
+    if (current !== null) { await current.teardown(reason); }
   };
 
   const mountLiveSession = (
@@ -126,11 +112,10 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     const attachment = attachLiveSession({
       runtime, session, record, baseView, baseTasks, openIndex,
       store, recorderName, stallAfterMs,
-      onUpdate(update): void {
-        emit({ view: update.view, tasks: update.tasks, stall: null });
-      },
-      onStall(info): void {
-        emit({ stall: info });
+      onUpdate(update): void { emit({ view: update.view, tasks: update.tasks, stall: null }); },
+      onStall(info): void { emit({ stall: info }); },
+      onVoyageFinalized(finalized): void {
+        cache.set(finalized.record.id, finalized.record.voyageFiles, { view: finalized.view, tasks: finalized.tasks });
       },
     });
     activeAttachment = attachment;
@@ -167,6 +152,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
   return {
     catalog,
     store,
+    cache,
     loginFlow,
     ...actions,
     getSnapshot: (): HostSnapshot => snapshot,
@@ -180,7 +166,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     probeRuntimes: async (): Promise<readonly RuntimeProbeSummary[]> => {
       const results = await Promise.all(
         catalog.list().map(async (rt) => {
-          const summary = await probeRuntimeSummary(rt, installations);
+          const summary = await probeRuntimeSummary(rt, installationCache.available, installationCache.probeCoalesced);
           return summary;
         }),
       );
@@ -244,37 +230,49 @@ export function createHostController(options: HostControllerOptions = {}): HostC
       const result = await serial.run(async () => {
         const stored = store.getSession(input.storedId);
         if (stored === undefined) {
-          const error: HostError = {
-            kind: "session_not_found",
-            message: `Stored session not found: ${input.storedId}`,
-          };
+          const error: HostError = { kind: "session_not_found", message: `Stored session not found: ${input.storedId}` };
           emit({ error });
           throw new Error(error.message);
         }
 
         const runtime = requireRuntime(stored.runtimeId);
-        const installation = await resolveAvailableInstallation(runtime);
         await teardownActive("resume_session");
 
+        const hydrated = loadSessionHistory(cache, stored);
+        emit({
+          mode: "resuming", runtimeId: runtime.id, activeRecord: stored,
+          view: hydrated.view, tasks: hydrated.tasks, capabilities: null, stall: null, error: null,
+        });
+
+        let installation: AvailableInstallation | null = null;
+        try {
+          installation = await resolveAvailableInstallation(runtime);
+        } catch (error) {
+          emit({
+            mode: "readonly_replay", runtimeId: runtime.id, activeRecord: stored,
+            view: hydrated.view, tasks: hydrated.tasks, capabilities: null, stall: null,
+            error: {
+              kind: "runtime_unavailable",
+              message: error instanceof Error ? error.message : String(error),
+              runtimeId: runtime.id,
+            },
+          });
+          return stored;
+        }
+
         const targetCwd = input.overrideCwd ?? stored.cwd;
-        const outcome = await openResumedSession(
-          runtime, installation, stored, targetCwd, snapshot.preferences.approvalPolicy,
-        );
+        const outcome = await connectResumedSession(runtime, installation, stored, targetCwd, snapshot.preferences.approvalPolicy);
         if (outcome.ok) {
           return mountLiveSession(
             runtime, installation, outcome.session, { ...stored, cwd: targetCwd },
-            outcome.view, outcome.tasks, stored.voyageFiles.length,
+            hydrated.view, hydrated.tasks, stored.voyageFiles.length,
           );
         }
         emit({
-          mode: "readonly_replay",
-          runtimeId: runtime.id,
-          activeRecord: stored,
-          view: outcome.view,
-          tasks: outcome.tasks,
+          mode: "readonly_replay", runtimeId: runtime.id, activeRecord: stored,
+          view: hydrated.view, tasks: hydrated.tasks,
           capabilities: describeEffectiveCapabilities(runtime, installation),
-          stall: null,
-          error: classifyOpenError(outcome.error, runtime.id, stored.cwd),
+          stall: null, error: classifyOpenError(outcome.error, runtime.id, stored.cwd),
         });
         return stored;
       });

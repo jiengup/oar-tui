@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  InstallationSnapshot,
   RawEvent,
   Session,
   Unsubscribe,
@@ -23,6 +24,8 @@ import {
   replayVoyages,
   voyageFilePath,
   type ApprovalPolicy,
+  type ReplayedVoyage,
+  type SessionCacheStore,
   type SessionIndexStore,
   type StoredSessionRecord,
 } from "../storage/index.js";
@@ -32,6 +35,8 @@ import {
   type OpenNewSessionInput,
   type RuntimeProbeSummary,
 } from "./types.js";
+
+export { createInstallationCache, type InstallationCache } from "./installation-cache.js";
 
 export interface LiveSessionAttachment {
   readonly session: Session;
@@ -51,6 +56,11 @@ export interface AttachSessionParams {
   readonly stallAfterMs: number;
   readonly onUpdate: (update: { readonly view: SessionView; readonly tasks: TaskMap }) => void;
   readonly onStall: (info: StallInfo) => void;
+  readonly onVoyageFinalized?: (finalized: {
+    readonly record: StoredSessionRecord;
+    readonly view: SessionView;
+    readonly tasks: TaskMap;
+  }) => void;
 }
 
 export function attachLiveSession(params: AttachSessionParams): LiveSessionAttachment {
@@ -112,6 +122,11 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
       unsubStalls();
       unsubEvents();
       voyage.end(reason);
+      params.onVoyageFinalized?.({
+        record: updatedRecord,
+        view: liveView,
+        tasks: liveTaskState.tasks,
+      });
       await params.session.dispose();
     },
   };
@@ -158,27 +173,29 @@ export async function openFreshSession(
   };
 }
 
-export async function openResumedSession(
+export function loadSessionHistory(
+  cache: SessionCacheStore,
+  stored: StoredSessionRecord,
+): ReplayedVoyage {
+  const cached = cache.get(stored.id, stored.voyageFiles);
+  if (cached.hit) {
+    return cached.value;
+  }
+  const replayed = replayVoyages(stored.voyageFiles);
+  cache.set(stored.id, stored.voyageFiles, replayed);
+  return replayed;
+}
+
+export async function connectResumedSession(
   runtime: Runtime,
   installation: AvailableInstallation,
   stored: StoredSessionRecord,
   targetCwd: string,
   approvalPolicy: ApprovalPolicy,
 ): Promise<
-  | {
-      readonly ok: true;
-      readonly session: Session;
-      readonly view: SessionView;
-      readonly tasks: TaskMap;
-    }
-  | {
-      readonly ok: false;
-      readonly error: unknown;
-      readonly view: SessionView;
-      readonly tasks: TaskMap;
-    }
+  | { readonly ok: true; readonly session: Session }
+  | { readonly ok: false; readonly error: unknown }
 > {
-  const hydrated = replayVoyages(stored.voyageFiles);
   const sessionOptions = buildSessionOptions(runtime, installation, {
     cwd: targetCwd,
     resume: stored.nativeSessionId,
@@ -189,17 +206,18 @@ export async function openResumedSession(
   });
   try {
     const session = await runtime.session(installation, sessionOptions);
-    return { ok: true, session, view: hydrated.view, tasks: hydrated.tasks };
+    return { ok: true, session };
   } catch (error) {
-    return { ok: false, error, view: hydrated.view, tasks: hydrated.tasks };
+    return { ok: false, error };
   }
 }
 
 export async function probeRuntimeSummary(
   runtime: Runtime,
   installations: Map<string, AvailableInstallation>,
+  probeInstall: (rt: Runtime) => Promise<InstallationSnapshot> = probeInstallation,
 ): Promise<RuntimeProbeSummary> {
-  const installation = await probeInstallation(runtime);
+  const installation = await probeInstall(runtime);
   if (installation.kind !== "available") {
     installations.delete(runtime.id);
     return {
