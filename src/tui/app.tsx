@@ -72,14 +72,8 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     if (toastTimer !== null) { clearTimeout(toastTimer); }
     toastTimer = setTimeout(() => { toastTimer = null; setToast(null); }, durationMs);
   };
-  const openDialog = (dialog: Exclude<ActiveDialog, null>): void => {
-    composerHandle?.blur();
-    setActiveDialog(dialog);
-  };
-  const closeDialog = (): void => {
-    setActiveDialog(null);
-    composerHandle?.focus();
-  };
+  const openDialog = (dialog: Exclude<ActiveDialog, null>): void => { composerHandle?.blur(); setActiveDialog(dialog); };
+  const closeDialog = (): void => { setActiveDialog(null); if (route() === "home") { composerHandle?.focus(); } };
   const toggleTheme = (): void => {
     const next: ThemeMode = themeMode() === "dark" ? "light" : "dark";
     setThemeMode(next);
@@ -207,7 +201,9 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     const outcome = await props.host.withdrawInput(inputId);
     if (outcome !== null && outcome.kind === "accepted") {
       composerHandle?.setDraft(text);
-      composerHandle?.focus();
+      if (transcriptStore.pendingApprovals.length === 0 && transcriptStore.pendingQuestions.length === 0) {
+        composerHandle?.focus();
+      }
     }
   };
 
@@ -253,6 +249,8 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
               onWithdrawInput={async (id) => { await props.host.withdrawInput(id); }}
               onEditInput={handleEditInput}
               onStopTask={async (taskId) => { await props.host.stopSubagentTask(taskId); }}
+              onAnswerApproval={props.host.answerApproval}
+              onAnswerQuestion={props.host.answerQuestion}
               composerRef={(h) => { composerHandle = h; }}
               scrollboxRef={(el) => { scrollbox = el; }}
               {...(props.renderTranscript === undefined ? {} : { renderTranscript: props.renderTranscript })}
