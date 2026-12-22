@@ -1,26 +1,12 @@
-import type { ScrollBoxRenderable } from "@opentui/core";
 import { useRenderer, useSelectionHandler } from "@opentui/solid";
 import { createMemo, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { HostController, HostSnapshot } from "../host/index.js";
-import {
-  createTranscriptStore,
-  projectTranscript,
-  reconcileTranscriptStore,
-} from "../projection/index.js";
+import { createTranscriptStore, projectTranscript, reconcileTranscriptStore } from "../projection/index.js";
+import { ActiveDialogOverlay, type ActiveDialog, type ModelSelectionResult } from "./components/dialogs/index.js";
 import { GlobalKeymapProvider, type KeymapMode } from "./keymap.js";
-import {
-  createClipboardController,
-  createExitLatch,
-  createInterruptLatch,
-  type ExitLatch,
-} from "./primitives/index.js";
-import {
-  HomeRoute,
-  SessionRoute,
-  type PromptComposerHandle,
-  type TranscriptSlotProps,
-} from "./routes/index.js";
-import { dispatchSlashCommand } from "./slash-commands.js";
+import { createClipboardController, createExitLatch, createInterruptLatch, type ExitLatch } from "./primitives/index.js";
+import { HomeRoute, SessionRoute, type PromptComposerHandle, type ScrollBoxRenderable, type TranscriptSlotProps } from "./routes/index.js";
+import { buildCommandPaletteItems, dispatchSlashCommand, type SlashCommandContext } from "./slash-commands.js";
 import { createThemeSyntaxStyle, resolveTheme, ThemeProvider, type ThemeMode } from "./theme.js";
 
 export type TuiRoute = "home" | "session";
@@ -64,13 +50,17 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
   const [selectedRuntimeId, setSelectedRuntimeId] = createSignal<string>(
     props.initialRuntimeId ?? initialSnapshot.preferences.defaultRuntimeId ?? props.host.catalog.ids()[0] ?? "",
   );
+  const [selectedModel, setSelectedModel] = createSignal<string | undefined>(props.initialModel);
+  const [selectedEffort, setSelectedEffort] = createSignal<string | undefined>(props.initialEffort);
+  const [selectedServiceTier, setSelectedServiceTier] = createSignal<string | undefined>();
   const [themeMode, setThemeMode] = createSignal<ThemeMode>(
     props.initialThemeMode ?? (renderer.themeMode === "light" ? "light" : "dark"),
   );
-  const [keymapMode] = createSignal<KeymapMode>("base");
+  const [activeDialog, setActiveDialog] = createSignal<ActiveDialog>(null);
   const [interruptArmed, setInterruptArmed] = createSignal(false);
   const [toast, setToast] = createSignal<string | null>(null);
 
+  const keymapMode = (): KeymapMode => (activeDialog() === null ? "base" : "modal");
   const [transcriptStore, setTranscriptStore] = createTranscriptStore();
   reconcileTranscriptStore(transcriptStore, setTranscriptStore, projectTranscript(initialSnapshot.view, initialSnapshot));
   let composerHandle: PromptComposerHandle | null = null;
@@ -79,24 +69,28 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
 
   const showToast = (message: string, durationMs = 2500): void => {
     setToast(message);
-    if (toastTimer !== null) {
-      clearTimeout(toastTimer);
-    }
-    toastTimer = setTimeout(() => {
-      toastTimer = null;
-      setToast(null);
-    }, durationMs);
+    if (toastTimer !== null) { clearTimeout(toastTimer); }
+    toastTimer = setTimeout(() => { toastTimer = null; setToast(null); }, durationMs);
+  };
+  const openDialog = (dialog: Exclude<ActiveDialog, null>): void => {
+    composerHandle?.blur();
+    setActiveDialog(dialog);
+  };
+  const closeDialog = (): void => {
+    setActiveDialog(null);
+    composerHandle?.focus();
+  };
+  const toggleTheme = (): void => {
+    const next: ThemeMode = themeMode() === "dark" ? "light" : "dark";
+    setThemeMode(next);
+    showToast(`Theme: ${next}`);
   };
 
   const palette = createMemo(() => resolveTheme(themeMode()));
   const syntaxStyle = createMemo(() => {
     const style = createThemeSyntaxStyle(palette(), renderer);
     onCleanup(() => {
-      try {
-        style.destroy();
-      } catch {
-        // May already be destroyed by ExitLatch.
-      }
+      try { style.destroy(); } catch { /* May already be destroyed by ExitLatch. */ }
     });
     return style;
   });
@@ -157,67 +151,58 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     }
   };
 
-  onMount(() => {
-    void hydrate();
-  });
-
+  onMount(() => { void hydrate(); });
   onCleanup(() => {
     unsubscribeHost();
     interruptLatch.dispose();
     clipboard.dispose();
     uninstallSignals?.();
-    if (toastTimer !== null) {
-      clearTimeout(toastTimer);
-    }
+    if (toastTimer !== null) { clearTimeout(toastTimer); }
   });
 
-  const handleSlash = async (raw: string): Promise<boolean> => {
-    const handled = await dispatchSlashCommand(raw, {
-      host: props.host,
-      cwd: props.cwd,
-      selectedRuntimeId,
-      ...(props.initialModel === undefined ? {} : { initialModel: props.initialModel }),
-      ...(props.initialEffort === undefined ? {} : { initialEffort: props.initialEffort }),
-      onRouteHome: () => {
-        setRoute("home");
-      },
-      onRouteSession: () => {
-        setRoute("session");
-      },
-      onExit: async (reason) => {
-        await exitLatch.trigger(reason);
-      },
-      showToast,
-    });
-    return handled;
+  const slashContext: SlashCommandContext = {
+    host: props.host,
+    cwd: props.cwd,
+    selectedRuntimeId,
+    selectedModel,
+    selectedEffort,
+    selectedServiceTier,
+    onRouteHome: () => { setRoute("home"); },
+    onRouteSession: () => { setRoute("session"); },
+    onOpenDialog: openDialog,
+    onToggleTheme: toggleTheme,
+    onExit: async (reason) => { await exitLatch.trigger(reason); },
+    showToast,
+  };
+
+  const handleApplyModel = async (selection: ModelSelectionResult): Promise<void> => {
+    setSelectedModel(selection.model);
+    setSelectedEffort(selection.effort);
+    setSelectedServiceTier(selection.serviceTier);
+    const snap = snapshot();
+    if (snap.mode === "live" && snap.capabilities?.canConfigure === true) {
+      const outcome = await props.host.configureSession({
+        model: selection.model,
+        ...(selection.effort === undefined ? {} : { effort: selection.effort }),
+        ...(selection.serviceTier === undefined ? {} : { serviceTier: selection.serviceTier }),
+      });
+      if (outcome !== null && outcome.kind === "accepted") {
+        showToast(`Model updated: ${selection.model}`);
+        return;
+      }
+    }
+    showToast(`Model set for next session: ${selection.model}`);
   };
 
   const handleHomeSubmit = async (text: string): Promise<void> => {
-    if (text.startsWith("/") && (await handleSlash(text))) {
-      return;
-    }
-    const rtId = selectedRuntimeId();
-    if (rtId.length === 0) {
-      showToast("No runtime available");
-      return;
-    }
-    await props.host.openNewSession({
-      runtimeId: rtId,
-      cwd: props.cwd,
-      ...(props.initialModel === undefined ? {} : { model: props.initialModel }),
-      ...(props.initialEffort === undefined ? {} : { effort: props.initialEffort }),
-    });
-    setRoute("session");
+    if (text.startsWith("/") && (await dispatchSlashCommand(text, slashContext))) { return; }
+    await dispatchSlashCommand("/new", slashContext);
     await props.host.deliverInput(text);
   };
-
   const handleSessionSubmit = async (text: string): Promise<void> => {
-    if (text.startsWith("/") && (await handleSlash(text))) {
-      return;
-    }
+    if (text.startsWith("/") && (await dispatchSlashCommand(text, slashContext))) { return; }
     await props.host.deliverInput(text);
   };
-
   const handleEditInput = async (inputId: string, text: string): Promise<void> => {
     const outcome = await props.host.withdrawInput(inputId);
     if (outcome !== null && outcome.kind === "accepted") {
@@ -233,57 +218,77 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
           mode: keymapMode,
           onExit: () => { void exitLatch.trigger("ctrl_c"); },
           onEscape: () => { interruptLatch.pressEscape(); },
-          onCommandPalette: () => { showToast("Command palette arrives in M4 (try /help)"); },
+          onCommandPalette: () => { openDialog("command"); },
           onScrollPageUp: () => { scrollbox?.scrollBy(-10); },
           onScrollPageDown: () => { scrollbox?.scrollBy(10); },
         }}
       >
-        <Show
-          when={route() === "session"}
-          fallback={
-            <HomeRoute
+        <box width="100%" height="100%" minHeight={0}>
+          <Show
+            when={route() === "session"}
+            fallback={
+              <HomeRoute
+                snapshot={snapshot()}
+                cwd={props.cwd}
+                selectedRuntimeId={selectedRuntimeId()}
+                focused={keymapMode() === "base"}
+                toast={toast()}
+                onSelectRuntime={(id) => { setSelectedRuntimeId(id); }}
+                onSubmitPrompt={handleHomeSubmit}
+                onResumeSession={async (record) => {
+                  setRoute("session");
+                  await props.host.resumeStoredSession({ storedId: record.id });
+                }}
+                composerRef={(h) => { composerHandle = h; }}
+              />
+            }
+          >
+            <SessionRoute
+              snapshot={snapshot()}
+              store={transcriptStore}
+              focused={keymapMode() === "base"}
+              interruptArmed={interruptArmed()}
+              toast={toast()}
+              onSubmitPrompt={handleSessionSubmit}
+              onWithdrawInput={async (id) => { await props.host.withdrawInput(id); }}
+              onEditInput={handleEditInput}
+              onStopTask={async (taskId) => { await props.host.stopSubagentTask(taskId); }}
+              composerRef={(h) => { composerHandle = h; }}
+              scrollboxRef={(el) => { scrollbox = el; }}
+              {...(props.renderTranscript === undefined ? {} : { renderTranscript: props.renderTranscript })}
+            />
+          </Show>
+
+          <Show when={activeDialog() !== null}>
+            <ActiveDialogOverlay
+              activeDialog={activeDialog()}
+              host={props.host}
               snapshot={snapshot()}
               cwd={props.cwd}
               selectedRuntimeId={selectedRuntimeId()}
-              focused={keymapMode() === "base"}
-              toast={toast()}
+              selectedModel={selectedModel()}
+              selectedEffort={selectedEffort()}
+              selectedServiceTier={selectedServiceTier()}
+              commandItems={buildCommandPaletteItems(slashContext)}
               onSelectRuntime={(id) => {
                 setSelectedRuntimeId(id);
+                showToast(`Runtime selected: ${id}`);
               }}
-              onSubmitPrompt={handleHomeSubmit}
+              onApplyModel={handleApplyModel}
               onResumeSession={async (record) => {
                 setRoute("session");
                 await props.host.resumeStoredSession({ storedId: record.id });
               }}
-              composerRef={(h) => {
-                composerHandle = h;
+              onNewSession={async () => { await dispatchSlashCommand("/new", slashContext); }}
+              onOpenLogin={() => { openDialog("login"); }}
+              onCopyText={(text, label) => {
+                clipboard.copy(text);
+                showToast(`Copied ${label} to clipboard`, 1500);
               }}
+              onClose={closeDialog}
             />
-          }
-        >
-          <SessionRoute
-            snapshot={snapshot()}
-            store={transcriptStore}
-            focused={keymapMode() === "base"}
-            interruptArmed={interruptArmed()}
-            toast={toast()}
-            onSubmitPrompt={handleSessionSubmit}
-            onWithdrawInput={async (id) => {
-              await props.host.withdrawInput(id);
-            }}
-            onEditInput={handleEditInput}
-            onStopTask={async (taskId) => {
-              await props.host.stopSubagentTask(taskId);
-            }}
-            composerRef={(h) => {
-              composerHandle = h;
-            }}
-            scrollboxRef={(el) => {
-              scrollbox = el;
-            }}
-            {...(props.renderTranscript === undefined ? {} : { renderTranscript: props.renderTranscript })}
-          />
-        </Show>
+          </Show>
+        </box>
       </GlobalKeymapProvider>
     </ThemeProvider>
   );

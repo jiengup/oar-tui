@@ -1,19 +1,38 @@
 import type { HostController } from "../host/index.js";
+import type { ActiveDialog, CommandPaletteItem } from "./components/dialogs/index.js";
 
 export interface SlashCommandContext {
   readonly host: HostController;
   readonly cwd: string;
   readonly selectedRuntimeId: () => string;
-  readonly initialModel?: string;
-  readonly initialEffort?: string;
+  readonly selectedModel: () => string | undefined;
+  readonly selectedEffort: () => string | undefined;
+  readonly selectedServiceTier: () => string | undefined;
   readonly onRouteHome: () => void;
   readonly onRouteSession: () => void;
+  readonly onOpenDialog: (dialog: Exclude<ActiveDialog, null>) => void;
+  readonly onToggleTheme: () => void;
   readonly onExit: (reason: string) => Promise<void>;
   readonly showToast: (message: string, durationMs?: number) => void;
 }
 
-const HELP_TEXT =
-  "Commands: /help · /new · /home · /abort · /compact · /quit (M4 adds /model /runtime /login /sessions)";
+export function buildCommandPaletteItems(ctx: SlashCommandContext): readonly CommandPaletteItem[] {
+  const runSlash = (cmd: string): (() => Promise<void>) => async (): Promise<void> => {
+    await dispatchSlashCommand(cmd, ctx);
+  };
+  return [
+    { id: "model", label: "/model", description: "Select model, reasoning effort, and tier", run: (): void => { ctx.onOpenDialog("model"); } },
+    { id: "runtime", label: "/runtime", description: "Switch runtime or check availability", run: (): void => { ctx.onOpenDialog("runtime"); } },
+    { id: "login", label: "/login", description: "Authenticate the active runtime", run: (): void => { ctx.onOpenDialog("login"); } },
+    { id: "sessions", label: "/sessions", description: "Replay and resume a stored session", run: (): void => { ctx.onOpenDialog("sessions"); } },
+    { id: "new", label: "/new", description: "Start a fresh session", run: runSlash("/new") },
+    { id: "compact", label: "/compact", description: "Request context compaction", run: runSlash("/compact") },
+    { id: "theme", label: "/theme", description: "Toggle dark / light theme", run: ctx.onToggleTheme },
+    { id: "home", label: "/home", description: "Return to Home view", run: ctx.onRouteHome },
+    { id: "abort", label: "/abort", description: "Abort the active turn", run: runSlash("/abort") },
+    { id: "quit", label: "/quit", shortcut: "Ctrl+C", description: "Exit oar-tui cleanly", run: runSlash("/quit") },
+  ];
+}
 
 export async function dispatchSlashCommand(
   raw: string,
@@ -26,10 +45,13 @@ export async function dispatchSlashCommand(
       await ctx.onExit("user_quit");
       return true;
     case "/help":
-      ctx.showToast(HELP_TEXT, 4000);
+      ctx.onOpenDialog("command");
       return true;
     case "/home":
       ctx.onRouteHome();
+      return true;
+    case "/theme":
+      ctx.onToggleTheme();
       return true;
     case "/abort":
       await ctx.host.abortTurn();
@@ -48,20 +70,30 @@ export async function dispatchSlashCommand(
         ctx.showToast("No runtime selected");
         return true;
       }
+      const model = ctx.selectedModel();
+      const effort = ctx.selectedEffort();
+      const serviceTier = ctx.selectedServiceTier();
       await ctx.host.openNewSession({
         runtimeId: rtId,
         cwd: ctx.cwd,
-        ...(ctx.initialModel === undefined ? {} : { model: ctx.initialModel }),
-        ...(ctx.initialEffort === undefined ? {} : { effort: ctx.initialEffort }),
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+        ...(serviceTier === undefined ? {} : { serviceTier }),
       });
       ctx.onRouteSession();
       return true;
     }
     case "/model":
+      ctx.onOpenDialog("model");
+      return true;
     case "/runtime":
+      ctx.onOpenDialog("runtime");
+      return true;
     case "/login":
+      ctx.onOpenDialog("login");
+      return true;
     case "/sessions":
-      ctx.showToast(`${cmd} interactive picker arrives in M4`);
+      ctx.onOpenDialog("sessions");
       return true;
     default:
       return false;

@@ -8,6 +8,8 @@ import type {
   DeliverResult,
   InstallationSnapshot,
   ListModelsResult,
+  LoginOptions,
+  LoginResult,
   SessionConfiguration,
   UserQuestionAnswer,
 } from "@botiverse/oar";
@@ -97,6 +99,7 @@ export interface HostController {
   readonly subscribe: (listener: HostListener) => () => void;
   readonly probeRuntimes: () => Promise<readonly RuntimeProbeSummary[]>;
   readonly checkAuth: (runtimeId: string) => Promise<AuthStatus>;
+  readonly startLogin: (runtimeId: string, options?: LoginOptions) => Promise<LoginResult>;
   readonly listModels: (runtimeId: string, cwd: string) => Promise<ListModelsResult>;
   readonly openNewSession: (input: OpenNewSessionInput) => Promise<StoredSessionRecord>;
   readonly resumeStoredSession: (input: ResumeSessionInput) => Promise<StoredSessionRecord>;

@@ -1,5 +1,5 @@
 import type { ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
-import { For, Show, type JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 import type { HostSnapshot } from "../../host/index.js";
 import type { TranscriptStore } from "../../projection/index.js";
 import {
@@ -7,6 +7,7 @@ import {
   type PromptComposerHandle,
 } from "../components/dock/prompt-textarea.js";
 import { QueuedPromptDock } from "../components/dock/queued-dock.js";
+import { TranscriptView } from "../components/transcript/index.js";
 import { useTheme, type ThemePalette } from "../theme.js";
 
 export interface TranscriptSlotProps {
@@ -31,62 +32,8 @@ export interface SessionRouteProps {
   readonly onStopTask: (taskId: string) => void | Promise<void>;
   readonly composerRef?: (handle: PromptComposerHandle) => void;
   readonly scrollboxRef?: (el: ScrollBoxRenderable) => void;
+  readonly interactiveDock?: JSX.Element;
   readonly renderTranscript?: (slot: TranscriptSlotProps) => JSX.Element;
-}
-
-function formatFallbackItem(current: TranscriptStore["itemsByKey"][string] | undefined): string {
-  if (current === undefined) {
-    return "";
-  }
-  switch (current.kind) {
-    case "user":
-      return `┃ ${current.input.input}`;
-    case "assistant_text":
-      return current.text;
-    case "reasoning":
-      return `[Reasoning · ${String(current.parts.length)} parts]`;
-    case "tool_group":
-      return `[Tools] ${current.summary}`;
-    case "tool_block":
-      return `[Tool] ${current.tool.label}`;
-    case "subagent":
-      return `[Subagent] ${current.agentPath.join(" / ")}`;
-    case "app_request":
-      return `[Request] ${current.text}`;
-    case "notice":
-      return `[Notice] ${current.text}`;
-  }
-  return "";
-}
-
-function DefaultTranscriptFallback(props: TranscriptSlotProps): JSX.Element {
-  return (
-    <scrollbox
-      {...(props.scrollboxRef === undefined ? {} : { ref: props.scrollboxRef })}
-      flexGrow={1}
-      minHeight={0}
-      stickyScroll={true}
-      stickyStart="bottom"
-      contentOptions={{ layoutMode: "list" }}
-      paddingLeft={1}
-      paddingRight={1}
-    >
-      <Show
-        when={props.store.rows.length > 0}
-        fallback={<text fg={props.theme.muted}>{props.emptyHint}</text>}
-      >
-        <For each={props.store.rows}>
-          {(row) => (
-            <box flexDirection="column" paddingBottom={1}>
-              <text fg={props.theme.fg}>
-                {formatFallbackItem(props.store.itemsByKey[row.key])}
-              </text>
-            </box>
-          )}
-        </For>
-      </Show>
-    </scrollbox>
-  );
 }
 
 function formatStallBanner(snapshot: HostSnapshot): string | null {
@@ -134,7 +81,7 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
     if (props.renderTranscript !== undefined) {
       return props.renderTranscript(slotProps);
     }
-    return <DefaultTranscriptFallback {...slotProps} />;
+    return <TranscriptView {...slotProps} />;
   };
 
   const composerPlaceholder = (): string => {
@@ -204,6 +151,10 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
             void props.onEditInput(id, text);
           }}
         />
+
+        <Show when={props.interactiveDock !== undefined}>
+          {props.interactiveDock}
+        </Show>
 
         <Show when={props.interruptArmed}>
           <text fg={palette().warning}>
