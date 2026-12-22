@@ -23,14 +23,21 @@ export interface ActiveDialogOverlayProps {
   readonly onNewSession: () => void | Promise<void>;
   readonly onOpenLogin: () => void;
   readonly onCopyText: (text: string, label: string) => void;
+  readonly onBack: () => void;
   readonly onClose: () => void;
 }
 
 export function ActiveDialogOverlay(props: ActiveDialogOverlayProps): JSX.Element {
+  let lastCommand: string | null = null;
   return (
     <Switch>
       <Match when={props.activeDialog === "command"}>
-        <CommandPaletteDialog items={props.commandItems} onClose={props.onClose} />
+        <CommandPaletteDialog
+          items={props.commandItems}
+          initialId={lastCommand}
+          onOpenChild={(id) => { lastCommand = id; }}
+          onClose={props.onClose}
+        />
       </Match>
       <Match when={props.activeDialog === "model"}>
         <ModelDialog
@@ -44,6 +51,7 @@ export function ActiveDialogOverlay(props: ActiveDialogOverlayProps): JSX.Elemen
             : { currentServiceTier: props.selectedServiceTier })}
           onApply={props.onApplyModel}
           onOpenLogin={props.onOpenLogin}
+          onBack={props.onBack}
           onClose={props.onClose}
         />
       </Match>
@@ -55,6 +63,7 @@ export function ActiveDialogOverlay(props: ActiveDialogOverlayProps): JSX.Elemen
           autoStartLogin={props.activeDialog === "login"}
           onSelectRuntime={props.onSelectRuntime}
           onCopyText={props.onCopyText}
+          onBack={props.onBack}
           onClose={props.onClose}
         />
       </Match>
@@ -63,6 +72,7 @@ export function ActiveDialogOverlay(props: ActiveDialogOverlayProps): JSX.Elemen
           snapshot={props.snapshot}
           onResume={props.onResumeSession}
           onNewSession={props.onNewSession}
+          onBack={props.onBack}
           onClose={props.onClose}
         />
       </Match>

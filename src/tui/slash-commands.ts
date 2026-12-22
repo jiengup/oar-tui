@@ -21,10 +21,10 @@ export function buildCommandPaletteItems(ctx: SlashCommandContext): readonly Com
     await dispatchSlashCommand(cmd, ctx);
   };
   return [
-    { id: "model", label: "/model", description: "Select model, reasoning effort, and tier", run: (): void => { ctx.onOpenDialog("model"); } },
-    { id: "runtime", label: "/runtime", description: "Switch runtime or check availability", run: (): void => { ctx.onOpenDialog("runtime"); } },
-    { id: "login", label: "/login", description: "Authenticate the active runtime", run: (): void => { ctx.onOpenDialog("login"); } },
-    { id: "sessions", label: "/sessions", description: "Replay and resume a stored session", run: (): void => { ctx.onOpenDialog("sessions"); } },
+    { id: "model", label: "/model", description: "Select model, reasoning effort, and tier", opensDialog: true, run: (): void => { ctx.onOpenDialog("model"); } },
+    { id: "runtime", label: "/runtime", description: "Switch runtime or check availability", opensDialog: true, run: (): void => { ctx.onOpenDialog("runtime"); } },
+    { id: "login", label: "/login", description: "Authenticate the active runtime", opensDialog: true, run: (): void => { ctx.onOpenDialog("login"); } },
+    { id: "sessions", label: "/sessions", description: "Replay and resume a stored session", opensDialog: true, run: (): void => { ctx.onOpenDialog("sessions"); } },
     { id: "new", label: "/new", description: "Start a fresh session", run: runSlash("/new") },
     { id: "compact", label: "/compact", description: "Request context compaction", run: runSlash("/compact") },
     { id: "theme", label: "/theme", description: "Toggle dark / light theme", run: ctx.onToggleTheme },
