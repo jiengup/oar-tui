@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const isBun = typeof process.versions.bun === "string";
@@ -59,5 +61,13 @@ if (!isBun) {
   });
 }
 
-const { runCli } = await import("../dist/index.js");
+const entryPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../dist/index.js");
+if (!existsSync(entryPath)) {
+  process.stderr.write(
+    `oar-tui build output not found at ${entryPath}.\nRun "npm run build" (or "npm run dev" / "npm run start") first.\n`,
+  );
+  process.exit(1);
+}
+
+const { runCli } = await import(pathToFileURL(entryPath).href);
 await runCli(process.argv.slice(2));

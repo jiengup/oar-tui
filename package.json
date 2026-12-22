@@ -4,6 +4,15 @@
   "description": "Engineering-grade OpenTUI terminal interface for @botiverse/oar (MVP: Codex & Antigravity)",
   "private": true,
   "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "README.md"
+  ],
   "engines": {
     "node": ">=26.4.0"
   },
@@ -11,12 +20,18 @@
     "oar-tui": "./bin/oar-tui.mjs"
   },
   "scripts": {
+    "clean": "node -e \"import('node:fs').then((fs) => fs.rmSync('dist', { recursive: true, force: true }))\"",
     "build": "node scripts/build.mjs",
+    "build:watch": "node scripts/build.mjs --watch",
+    "prepare": "npm run build",
+    "start": "npm run build && node ./bin/oar-tui.mjs",
+    "dev": "node scripts/dev.mjs",
     "typecheck": "tsrs --noEmit",
     "lint": "oxlint --type-aware --deny-warnings src tests vitest.config.ts",
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build",
-    "start": "node --experimental-ffi --disable-warning=ExperimentalWarning ./bin/oar-tui.mjs"
+    "pack:check": "node scripts/pack-check.mjs",
+    "install:local": "npm run build && npm link"
   },
   "dependencies": {
     "@botiverse/oar": "^0.156.0",
