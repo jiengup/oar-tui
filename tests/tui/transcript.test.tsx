@@ -78,7 +78,7 @@ async function mount(initial: ProjectedTranscript, height = 20) {
   return { ...setup, update, scroll, stop, locate, click };
 }
 
-test("100 named text deltas and tool previews keep both rows and markdown mounted", async () => {
+test("100 deltas keep the adopted turn indicator, both content rows and markdown mounted", async () => {
   const context = { runtimeId: "codex" };
   let view = fold(
     frame(
@@ -95,7 +95,8 @@ test("100 named text deltas and tool previews keep both rows and markdown mounte
       descendants(ui.scroll).filter((node) => node instanceof MarkdownRenderable);
     const markdown = new Set(mounted());
     expect(markdown.size).toBe(1);
-    expect(rows.size).toBe(2);
+    expect(ui.captureCharFrame()).toContain("Running command · pwd");
+    expect(rows.size).toBe(3);
     for (let seq = 2; seq <= 101; seq += 1) {
       view = reduceSessionView(
         view,
@@ -115,7 +116,7 @@ test("100 named text deltas and tool previews keep both rows and markdown mounte
       // oxlint-disable-next-line no-await-in-loop -- Each delta must reach its own native frame.
       await ui.renderOnce();
     }
-    expect(rows.size).toBe(2);
+    expect(rows.size).toBe(3);
     expect(markdown.size).toBe(1);
     expect(ui.captureCharFrame()).toContain(`answer${"x".repeat(100)}`);
     expect(ui.captureCharFrame()).toContain("$ pwd");

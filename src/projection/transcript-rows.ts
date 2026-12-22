@@ -8,19 +8,18 @@ import {
   initialSessionView,
   noticeText,
   noticeTone,
-  phaseLabel,
   tasksOf,
   toolActionLabel,
   toolGroupSummary,
   toolResultText,
   userQuestionOf,
-  type AgentStatus,
   type ApprovalPrompt,
   type ConversationInput,
   type NoticeTone,
   type PendingRequest,
   type ReasoningPart,
   type SessionView,
+  type StallInfo,
   type TaskMap,
   type TaskView,
   type ToolAction,
@@ -30,8 +29,10 @@ import {
   type ViewPart,
   type ViewSection,
 } from "@botiverse/oar/observe";
+import { createTurnStatus, type TurnStatus } from "./turn-status.js";
 
 export interface ProjectionContext {
+  readonly stall?: StallInfo | null;
   readonly runtimeId?: string | null;
   /** Prefer the host's incremental fold. Raw records are a replay fallback only. */
   readonly tasks?: TaskMap;
@@ -98,7 +99,7 @@ export interface ProjectedTranscript {
   readonly pendingInputs: readonly ConversationInput[];
   readonly tasks: readonly TaskView[];
   readonly notices: readonly TranscriptNotice[];
-  readonly status: AgentStatus & { readonly label: string };
+  readonly status: TurnStatus;
 }
 
 function projectNotice(notice: ViewNotice): TranscriptNotice {
@@ -218,7 +219,8 @@ export function projectTranscript(
   const itemsByKey: Record<string, TranscriptItem> = {};
   const notices: TranscriptNotice[] = [];
   const { runtimeId, tasks, records } = context;
-  const { status, rootSessionId } = view;
+  const { rootSessionId } = view;
+  const status = createTurnStatus(view.status, context);
 
   for (const message of view.messages) {
     const append = (item: TranscriptItem, sectionIndex?: number, partIndex?: number): string => {
@@ -234,6 +236,7 @@ export function projectTranscript(
       ]);
       rows.push({ key, kind: item.kind });
       itemsByKey[key] = item;
+      if (message.kind !== "activity") { status.observe(key, item); }
       if (item.kind === "notice") {
         notices.push(item);
       }
@@ -259,6 +262,12 @@ export function projectTranscript(
             append(subagentKey === undefined ? item : { ...item, subagentKey }, index, partIndex);
           });
         }
+        if (message.kind === "turn" && message.outcome !== undefined) {
+          status.endTurn();
+          if (message.outcome.kind === "aborted") {
+            append({ kind: "notice", text: "Turn aborted", tone: "warning" });
+          }
+        }
         if (message.kind === "turn" && message.outcome?.kind === "failed") {
           const { outcome } = message;
           const credential = outcome.failure === "auth" ? outcome.credential : undefined;
@@ -272,7 +281,6 @@ export function projectTranscript(
         break;
     }
   }
-  const label = status.kind === "running" ? phaseLabel(status.phase, runtimeId ?? undefined) : "Idle";
   return {
     rows,
     itemsByKey,
@@ -280,7 +288,7 @@ export function projectTranscript(
     pendingInputs: view.pendingInputs,
     tasks: tasks === undefined ? tasksOf(records ?? [], rootSessionId).value : [...tasks.values()],
     notices,
-    status: { ...status, label },
+    status: status.current(),
   };
 }
 

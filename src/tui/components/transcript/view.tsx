@@ -1,10 +1,13 @@
 import { useRenderer, type JSX } from "@opentui/solid";
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSelector, createSignal } from "solid-js";
 import type { TranscriptItem, TranscriptStore } from "../../../projection/index.js";
 import { ToolCard } from "./tool.js";
+import { TurnIndicator } from "./turn-indicator.js";
 import type { Item, TranscriptViewProps } from "./types.js";
 
 export function TranscriptView(props: TranscriptViewProps): JSX.Element {
+  const active = (): boolean => props.isStreaming !== false && props.store.status.kind === "running";
+  const follows = createSelector(() => active() ? props.store.status.afterKey : undefined);
   return (
     <scrollbox
       ref={(el) => props.scrollboxRef?.(el)}
@@ -16,7 +19,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
     >
       <For
         each={props.store.rows}
-        fallback={<text fg={props.theme.muted}>{props.emptyHint ?? ""}</text>}
+        fallback={<Show when={!active()}><text fg={props.theme.muted}>{props.emptyHint ?? ""}</text></Show>}
       >
         {(row) => (
           <Show keyed when={props.store.itemsByKey[row.key]}>
@@ -29,11 +32,17 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                 border={item.subagentKey === undefined ? [] : ["left"]}
               >
                 {renderItem(item, props)}
+                <Show when={row.kind === "user" && follows(row.key)}>
+                  <box marginTop={1}><TurnIndicator view={props} /></box>
+                </Show>
               </box>
             )}
           </Show>
         )}
       </For>
+      <Show when={active() && props.store.status.afterKey === undefined}>
+        <TurnIndicator view={props} />
+      </Show>
     </scrollbox>
   );
 }

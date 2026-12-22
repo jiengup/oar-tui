@@ -63,10 +63,17 @@ export async function dispatchSlashCommand(
     case "/theme":
       ctx.onToggleTheme();
       return true;
-    case "/abort":
-      await ctx.host.abortTurn();
-      ctx.showToast("Abort requested");
+    case "/abort": {
+      const status = ctx.host.getSnapshot().view.status;
+      if (status.kind === "idle") {
+        ctx.showToast("No active turn");
+      } else if (status.stop === undefined) {
+        const result = await ctx.host.abortTurn();
+        if (result === null) { ctx.showToast("No live session"); }
+        else if (result.kind === "rejected") { ctx.showToast(result.reason); }
+      }
       return true;
+    }
     case "/compact": {
       const outcome = await ctx.host.compactSession();
       ctx.showToast(

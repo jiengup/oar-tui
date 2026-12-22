@@ -1,5 +1,5 @@
 import type { ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
-import { createEffect, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, Show, type JSX } from "solid-js";
 import type { HostController, HostSnapshot } from "../../host/index.js";
 import type { TranscriptStore } from "../../projection/index.js";
 import { InteractiveDock } from "../components/dock/interactive-dock.js";
@@ -41,21 +41,11 @@ export interface SessionRouteProps {
   readonly renderTranscript?: (slot: TranscriptSlotProps) => JSX.Element;
 }
 
-function formatStallBanner(snapshot: HostSnapshot): string | null {
-  const stall = snapshot.stall;
-  if (stall === null) {
-    return null;
-  }
-  const secs = Math.max(1, Math.round(stall.silentForMs / 1000));
-  return `Silent ${String(secs)}s (last: ${stall.lastRecordKind})`;
-}
-
 export function SessionRoute(props: SessionRouteProps): JSX.Element {
   const { palette, syntaxStyle } = useTheme();
-  const isBusy = (): boolean => props.store.status.kind !== "idle";
+  const isBusy = createMemo(() => props.snapshot.mode === "live" && props.store.status.kind === "running");
   const canWithdraw = (): boolean => props.snapshot.capabilities?.canWithdraw === true;
-  const canStopTask = (): boolean => props.snapshot.capabilities?.canStopTask === true;
-  const stallLabel = (): string | null => formatStallBanner(props.snapshot);
+  const canStopTask = createMemo(() => props.snapshot.capabilities?.canStopTask === true);
   const hasInteractiveDock = (): boolean =>
     props.store.pendingApprovals.length > 0 || props.store.pendingQuestions.length > 0;
   const composerFocused = (): boolean => props.focused && !hasInteractiveDock();
@@ -83,7 +73,7 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
       store: props.store,
       theme: palette(),
       syntaxStyle: syntaxStyle(),
-      isStreaming: isBusy(),
+      get isStreaming() { return isBusy(); },
       emptyHint: "Send a message to start the conversation.",
       ...(canStopTask()
         ? {
@@ -106,7 +96,9 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
       return "Read-only replay · type /new to open a live session";
     }
     if (isBusy()) {
-      return "Running — Enter to steer/queue · Esc×2 to abort";
+      return props.store.status.kind === "running" && props.store.status.stop !== undefined
+        ? "Enter to steer/queue"
+        : "Enter to steer/queue · Esc×2 to abort";
     }
     return "Message the agent... (Enter to send, Shift+Enter for newline, /help)";
   };
@@ -121,21 +113,12 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
     >
       <box
         flexDirection="row"
-        justifyContent="space-between"
         flexShrink={0}
         backgroundColor={palette().headerBg}
         paddingLeft={1}
         paddingRight={1}
       >
         <text fg={palette().accent}>{headerTitle()}</text>
-        <box flexDirection="row" gap={2} flexShrink={0}>
-          <Show when={stallLabel() !== null}>
-            <text fg={palette().warning}>{stallLabel() ?? ""}</text>
-          </Show>
-          <text fg={isBusy() ? palette().warning : palette().success}>
-            {props.store.status.label}
-          </text>
-        </box>
       </box>
 
       <Show when={props.snapshot.error !== null}>
