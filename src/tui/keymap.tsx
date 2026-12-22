@@ -7,6 +7,7 @@ export type KeymapMode = "base" | "modal";
 
 export interface GlobalKeymapActions {
   readonly mode: Accessor<KeymapMode>;
+  readonly onClearInput: () => void;
   readonly onExit: () => void;
   readonly onEscape: () => void;
   readonly onCommandPalette: () => void;
@@ -25,6 +26,14 @@ function GlobalBindings(props: { readonly actions: GlobalKeymapActions }): null 
     bindings: [
       {
         key: "ctrl+c",
+        cmd: (): void => {
+          if (props.actions.mode() === "base") {
+            props.actions.onClearInput();
+          }
+        },
+      },
+      {
+        key: "ctrl+d",
         cmd: (): void => {
           props.actions.onExit();
         },

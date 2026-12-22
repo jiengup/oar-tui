@@ -3,6 +3,8 @@ import { parseCliArgs } from "../../src/index.js";
 import {
   createExitLatch,
   createInterruptLatch,
+  formatExitResumeNotice,
+  formatResumeCommand,
   type DestroyableHandle,
   type ExitLatchRenderer,
 } from "../../src/tui/primitives/index.js";
@@ -129,15 +131,24 @@ describe("createExitLatch", () => {
       },
     });
 
-    await Promise.all([latch.trigger("ctrl_c"), latch.trigger("SIGINT")]);
+    await Promise.all([latch.trigger("ctrl_d"), latch.trigger("SIGINT")]);
     expect(latch.isExiting()).toBe(true);
     expect(order).toEqual([
       "syntaxStyle.destroy",
       "renderer.destroy",
       "renderer.closed",
       "clipboard.dispose",
-      "host.dispose:ctrl_c",
-      "complete:ctrl_c",
+      "host.dispose:ctrl_d",
+      "complete:ctrl_d",
     ]);
+  });
+
+  test("formatExitResumeNotice emits resume command only for /quit and ctrl+d with an active session", () => {
+    expect(formatResumeCommand("sess-42")).toBe("oar-tui --resume sess-42");
+    expect(formatExitResumeNotice("user_quit", "sess-42")).toContain("oar-tui --resume sess-42");
+    expect(formatExitResumeNotice("ctrl_d", "sess-42")).toContain("oar-tui --resume sess-42");
+    expect(formatExitResumeNotice("SIGTERM", "sess-42")).toBeNull();
+    expect(formatExitResumeNotice("ctrl_d", null)).toBeNull();
+    expect(formatExitResumeNotice("user_quit", undefined)).toBeNull();
   });
 });

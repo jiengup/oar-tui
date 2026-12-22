@@ -21,7 +21,7 @@ export interface OarTuiAppProps {
   readonly initialThemeMode?: ThemeMode;
   readonly enableNativeClipboard?: boolean;
   readonly installSignalHandlers?: boolean;
-  readonly onExitComplete?: (reason: string) => void;
+  readonly onExitComplete?: (reason: string, activeSessionId?: string | null) => void;
   readonly onExitLatch?: (latch: ExitLatch) => void;
   readonly renderTranscript?: (slot: TranscriptSlotProps) => JSX.Element;
 }
@@ -96,7 +96,9 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     getSyntaxStyle: () => syntaxStyle(),
     disposeClipboard: () => { clipboard.dispose(); },
     disposeHost: async (reason) => { await props.host.dispose(reason); },
-    ...(props.onExitComplete === undefined ? {} : { onExitComplete: props.onExitComplete }),
+    onExitComplete: (reason) => {
+      props.onExitComplete?.(reason, snapshot().activeRecord?.id ?? null);
+    },
   });
   props.onExitLatch?.(exitLatch);
 
@@ -212,7 +214,8 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
       <GlobalKeymapProvider
         actions={{
           mode: keymapMode,
-          onExit: () => { void exitLatch.trigger("ctrl_c"); },
+          onClearInput: () => { if (composerHandle !== null && composerHandle.getDraft().length > 0) { composerHandle.clear(); } },
+          onExit: () => { void exitLatch.trigger("ctrl_d"); },
           onEscape: () => { interruptLatch.pressEscape(); },
           onCommandPalette: () => { dialogs.open("command"); },
           onScrollPageUp: () => { scrollbox?.scrollBy(-10); },

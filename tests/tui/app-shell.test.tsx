@@ -7,7 +7,7 @@ import { testRender } from "@opentui/solid";
 import { afterEach, describe, expect, test } from "vitest";
 import { createHostController, createRuntimeCatalog } from "../../src/host/index.js";
 import { OarTuiApp } from "../../src/tui/app.js";
-import type { ExitLatch } from "../../src/tui/primitives/index.js";
+import { formatExitResumeNotice, type ExitLatch } from "../../src/tui/primitives/index.js";
 
 const tempDirs: string[] = [];
 
@@ -96,6 +96,148 @@ describe("OarTuiApp headless behavior", () => {
       expect(latchRef.current).not.toBeNull();
       await latchRef.current?.trigger("test_done");
       expect(exitReason).toBe("test_done");
+      expect(testSetup.renderer.isDestroyed).toBe(true);
+    } finally {
+      if (!testSetup.renderer.isDestroyed) {
+        testSetup.renderer.destroy();
+      }
+      await host.dispose("cleanup");
+    }
+  });
+
+  test("Ctrl+C clears composer input without exiting, and Ctrl+D exits with active session resume command", async () => {
+    const stateDir = makeTempDir();
+    const demoRuntime = scriptedRuntime({
+      id: "demo",
+      turn: (turn) => {
+        turn.say(`Echo: ${turn.input}`);
+      },
+    });
+    const host = createHostController({
+      catalog: createRuntimeCatalog([demoRuntime]),
+      stateDir,
+    });
+
+    let exitReason = "";
+    let exitSessionId: string | null | undefined = null;
+
+    const testSetup = await testRender(
+      () => (
+        <OarTuiApp
+          host={host}
+          cwd={stateDir}
+          initialRuntimeId="demo"
+          initialThemeMode="dark"
+          enableNativeClipboard={false}
+          installSignalHandlers={false}
+          onExitComplete={(reason, sessionId) => {
+            exitReason = reason;
+            exitSessionId = sessionId;
+          }}
+        />
+      ),
+      { width: 90, height: 24, exitOnCtrlC: false },
+    );
+
+    const renderOnce = async (): Promise<void> => {
+      await testSetup.renderOnce();
+    };
+
+    try {
+      await settleUi(renderOnce, 50);
+
+      // Type draft, press Ctrl+C -> clears draft without exiting
+      await testSetup.mockInput.typeText("discard me");
+      await settleUi(renderOnce, 40);
+      expect(testSetup.captureCharFrame()).toContain("discard me");
+
+      testSetup.mockInput.pressKey("c", { ctrl: true });
+      await settleUi(renderOnce, 40);
+      expect(testSetup.renderer.isDestroyed).toBe(false);
+      expect(testSetup.captureCharFrame()).not.toContain("discard me");
+
+      // Submit real message to create an active session
+      await testSetup.mockInput.typeText("keep this");
+      testSetup.mockInput.pressEnter();
+      await settleUi(renderOnce, 120);
+      expect(testSetup.captureCharFrame()).toContain("Echo: keep this");
+
+      const expectedId = host.getSnapshot().activeRecord?.id ?? "";
+      expect(expectedId.length).toBeGreaterThan(0);
+
+      // Ctrl+D exits cleanly and provides sessionId for resume command
+      testSetup.mockInput.pressKey("d", { ctrl: true });
+      await delay(80);
+      expect(exitReason).toBe("ctrl_d");
+      expect(exitSessionId).toBe(expectedId);
+      expect(formatExitResumeNotice(exitReason, exitSessionId)).toContain(
+        `oar-tui --resume ${expectedId}`,
+      );
+      expect(testSetup.renderer.isDestroyed).toBe(true);
+    } finally {
+      if (!testSetup.renderer.isDestroyed) {
+        testSetup.renderer.destroy();
+      }
+      await host.dispose("cleanup");
+    }
+  });
+
+  test("/quit exits cleanly with active session resume command", async () => {
+    const stateDir = makeTempDir();
+    const demoRuntime = scriptedRuntime({
+      id: "demo",
+      turn: (turn) => {
+        turn.say(`Done: ${turn.input}`);
+      },
+    });
+    const host = createHostController({
+      catalog: createRuntimeCatalog([demoRuntime]),
+      stateDir,
+    });
+
+    let exitReason = "";
+    let exitSessionId: string | null | undefined = null;
+
+    const testSetup = await testRender(
+      () => (
+        <OarTuiApp
+          host={host}
+          cwd={stateDir}
+          initialRuntimeId="demo"
+          initialThemeMode="dark"
+          enableNativeClipboard={false}
+          installSignalHandlers={false}
+          onExitComplete={(reason, sessionId) => {
+            exitReason = reason;
+            exitSessionId = sessionId;
+          }}
+        />
+      ),
+      { width: 90, height: 24, exitOnCtrlC: false },
+    );
+
+    const renderOnce = async (): Promise<void> => {
+      await testSetup.renderOnce();
+    };
+
+    try {
+      await settleUi(renderOnce, 50);
+      await testSetup.mockInput.typeText("hello quit");
+      testSetup.mockInput.pressEnter();
+      await settleUi(renderOnce, 120);
+
+      const expectedId = host.getSnapshot().activeRecord?.id ?? "";
+      expect(expectedId.length).toBeGreaterThan(0);
+
+      await testSetup.mockInput.typeText("/quit");
+      testSetup.mockInput.pressEnter();
+      await delay(80);
+
+      expect(exitReason).toBe("user_quit");
+      expect(exitSessionId).toBe(expectedId);
+      expect(formatExitResumeNotice(exitReason, exitSessionId)).toContain(
+        `oar-tui --resume ${expectedId}`,
+      );
       expect(testSetup.renderer.isDestroyed).toBe(true);
     } finally {
       if (!testSetup.renderer.isDestroyed) {
