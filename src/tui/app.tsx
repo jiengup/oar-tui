@@ -6,7 +6,7 @@ import { ActiveDialogOverlay, type ActiveDialog, type ModelSelectionResult } fro
 import { GlobalKeymapProvider, type KeymapMode } from "./keymap.js";
 import { createDialogStack, createClipboardController, createExitLatch, createInterruptLatch, type ExitLatch } from "./primitives/index.js";
 import { HomeRoute, SessionRoute, type PromptComposerHandle, type ScrollBoxRenderable, type TranscriptSlotProps } from "./routes/index.js";
-import { buildCommandPaletteItems, dispatchSlashCommand, type SlashCommandContext } from "./slash-commands.js";
+import { buildCommandPaletteItems, buildSlashSuggestions, dispatchSlashCommand, type SlashCommandContext } from "./slash-commands.js";
 import { createThemeSyntaxStyle, resolveTheme, ThemeProvider, type ThemeMode } from "./theme.js";
 
 export type TuiRoute = "home" | "session";
@@ -170,6 +170,9 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     showToast,
   };
 
+  const commandItems = buildCommandPaletteItems(slashContext);
+  const suggestions = buildSlashSuggestions(commandItems);
+
   const handleApplyModel = async (selection: ModelSelectionResult): Promise<void> => {
     setSelectedModel(selection.model);
     setSelectedEffort(selection.effort);
@@ -189,13 +192,9 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     showToast(`Model set for next session: ${selection.model}`);
   };
 
-  const handleHomeSubmit = async (text: string): Promise<void> => {
+  const handlePromptSubmit = async (text: string): Promise<void> => {
     if (text.startsWith("/") && (await dispatchSlashCommand(text, slashContext))) { return; }
-    await dispatchSlashCommand("/new", slashContext);
-    await props.host.deliverInput(text);
-  };
-  const handleSessionSubmit = async (text: string): Promise<void> => {
-    if (text.startsWith("/") && (await dispatchSlashCommand(text, slashContext))) { return; }
+    if (route() === "home") { await dispatchSlashCommand("/new", slashContext); }
     await props.host.deliverInput(text);
   };
   const handleEditInput = async (inputId: string, text: string): Promise<void> => {
@@ -231,7 +230,8 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
                 focused={keymapMode() === "base"}
                 toast={toast()}
                 onSelectRuntime={(id) => { setSelectedRuntimeId(id); }}
-                onSubmitPrompt={handleHomeSubmit}
+                suggestions={suggestions}
+                onSubmitPrompt={handlePromptSubmit}
                 onResumeSession={async (record) => {
                   setRoute("session");
                   await props.host.resumeStoredSession({ storedId: record.id });
@@ -246,7 +246,8 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
               focused={keymapMode() === "base"}
               interruptArmed={interruptArmed()}
               toast={toast()}
-              onSubmitPrompt={handleSessionSubmit}
+              suggestions={suggestions}
+              onSubmitPrompt={handlePromptSubmit}
               onWithdrawInput={async (id) => { await props.host.withdrawInput(id); }}
               onEditInput={handleEditInput}
               onStopTask={async (taskId) => { await props.host.stopSubagentTask(taskId); }}
@@ -268,7 +269,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
               selectedModel={selectedModel()}
               selectedEffort={selectedEffort()}
               selectedServiceTier={selectedServiceTier()}
-              commandItems={buildCommandPaletteItems(slashContext)}
+              commandItems={commandItems}
               onSelectRuntime={(id) => {
                 setSelectedRuntimeId(id);
                 showToast(`Runtime selected: ${id}`);
