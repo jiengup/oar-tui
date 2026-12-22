@@ -35,7 +35,8 @@ const solidUniversalPlugin = {
   },
 };
 
-await esbuild.build({
+/** @type {import("esbuild").BuildOptions} */
+export const buildOptions = {
   entryPoints: [path.join(rootDir, "src/index.ts")],
   outfile: path.join(rootDir, "dist/index.js"),
   bundle: true,
@@ -45,4 +46,20 @@ await esbuild.build({
   sourcemap: true,
   packages: "external",
   plugins: [solidUniversalPlugin],
-});
+};
+
+export async function runBuild({ watch = false } = {}) {
+  if (watch) {
+    const ctx = await esbuild.context(buildOptions);
+    await ctx.watch();
+    process.stdout.write("Watching oar-tui sources for changes...\n");
+    return ctx;
+  }
+  await esbuild.build(buildOptions);
+  return null;
+}
+
+if (import.meta.main) {
+  const watch = process.argv.includes("--watch");
+  await runBuild({ watch });
+}
