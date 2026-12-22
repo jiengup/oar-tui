@@ -31,6 +31,9 @@ export async function mountOarTui(options: MountOarTuiOptions): Promise<void> {
           if (notice !== null) {
             process.stdout.write(notice);
           }
+          // Exit promptly once renderer teardown and host disposal have finished
+          // so background runtime probes cannot hold the event loop open.
+          process.exit(0);
         }}
       />
     ),
