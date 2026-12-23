@@ -103,12 +103,10 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
   props.onExitLatch?.(exitLatch);
 
   const interruptLatch = createInterruptLatch({
-    isBusy: () => route() === "session" && transcriptStore.status.kind !== "idle",
+    isBusy: () => route() === "session" && snapshot().mode === "live" &&
+      transcriptStore.status.kind === "running" && transcriptStore.status.stop === undefined,
     onArmedChange: (armed) => { setInterruptArmed(armed); },
-    onAbort: () => {
-      showToast("Aborting turn...");
-      void props.host.abortTurn();
-    },
+    onAbort: () => { void dispatchSlashCommand("/abort", slashContext); },
   });
 
   useSelectionHandler((selection) => {
@@ -125,7 +123,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     if (next.activeRecord !== null && route() === "home") {
       setRoute("session");
     }
-    if (transcriptStore.status.kind === "idle") {
+    if (next.mode !== "live" || next.view.status.kind === "idle" || next.view.status.stop !== undefined) {
       interruptLatch.disarm();
     }
   });

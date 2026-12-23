@@ -89,8 +89,7 @@ describe("OarTuiApp progressive resume rendering", () => {
       const resumingFrame = setup.captureCharFrame();
 
       expect(resumingFrame).not.toContain("none · Session");
-      expect(resumingFrame).toContain("demo-rt · scripted-1 · First user prompt [reconnecting...]");
-      expect(resumingFrame).toContain("reconnecting");
+      expect(resumingFrame.split("\n")[0]?.trim()).toBe("demo-rt · scripted-1 · First user prompt [reconnecting...]");
       expect(resumingFrame).toContain("Cached assistant reply for First user prompt");
       expect(resumingFrame).toContain("Reconnecting to session...");
 
@@ -101,7 +100,8 @@ describe("OarTuiApp progressive resume rendering", () => {
       const liveFrame = setup.captureCharFrame();
 
       expect(liveFrame).not.toContain("[reconnecting...]");
-      expect(liveFrame).toContain("demo-rt · scripted-1 · First user prompt");
+      expect(liveFrame.split("\n")[0]?.trim()).toBe("demo-rt · scripted-1 · First user prompt");
+      expect(liveFrame).toContain("Message the agent...");
       expect(liveFrame).toContain("Cached assistant reply for First user prompt");
     } finally {
       handshakeGate.resolve();
