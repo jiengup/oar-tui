@@ -74,7 +74,7 @@ describe("OarTuiApp headless behavior", () => {
       await settleUi(renderOnce, 50);
       const homeFrame = testSetup.captureCharFrame();
       expect(homeFrame).toContain("oar-tui");
-      expect(homeFrame).toContain("(demo)");
+      expect(homeFrame).toContain("Start building with demo");
 
       await testSetup.mockInput.typeText("Say hi");
       testSetup.mockInput.pressEnter();
