@@ -1,5 +1,5 @@
 import { useRenderer, useSelectionHandler } from "@opentui/solid";
-import { createMemo, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { batch, createMemo, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { HostController, HostSnapshot } from "../host/index.js";
 import { createTranscriptStore, projectTranscript, reconcileTranscriptStore } from "../projection/index.js";
 import { ActiveDialogOverlay, type ActiveDialog, type ModelSelectionResult } from "./components/dialogs/index.js";
@@ -130,12 +130,19 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     if (text.length > 0) { clipboard.copy(text); showToast("Copied selection to clipboard", 1500); }
   });
 
+  let prevRecord = initialSnapshot.activeRecord;
+  let prevMode = initialSnapshot.mode;
   const unsubscribeHost = props.host.subscribe((next) => {
-    setSnapshot(next);
-    reconcileTranscriptStore(transcriptStore, setTranscriptStore, projectTranscript(next.view, next));
-    if (next.activeRecord !== null && route() === "home") {
-      setRoute("session");
-    }
+    const enteredSession = next.activeRecord !== null && (
+      next.activeRecord !== prevRecord || (next.mode === "resuming" && prevMode !== "resuming")
+    );
+    prevRecord = next.activeRecord;
+    prevMode = next.mode;
+    batch(() => {
+      setSnapshot(next);
+      reconcileTranscriptStore(transcriptStore, setTranscriptStore, projectTranscript(next.view, next));
+      if (enteredSession && route() === "home") { setRoute("session"); }
+    });
     if (next.mode !== "live" || next.view.status.kind === "idle" || next.view.status.stop !== undefined) {
       interruptLatch.disarm();
     }
@@ -237,10 +244,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
                 onSelectRuntime={(id) => { selectRuntime(id); }}
                 suggestions={suggestions}
                 onSubmitPrompt={handlePromptSubmit}
-                onResumeSession={async (record) => {
-                  setRoute("session");
-                  await props.host.resumeStoredSession({ storedId: record.id });
-                }}
+                onResumeSession={async (record) => { await props.host.resumeStoredSession({ storedId: record.id }); }}
                 composerRef={(h) => { composerHandle = h; }}
               />
             }
@@ -280,7 +284,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
               commandItems={commandItems}
               onSelectRuntime={(id) => { selectRuntime(id, true); }}
               onApplyModel={handleApplyModel}
-              onResumeSession={async (record) => { setRoute("session"); await props.host.resumeStoredSession({ storedId: record.id }); }}
+              onResumeSession={async (record) => { await props.host.resumeStoredSession({ storedId: record.id }); }}
               onNewSession={async () => { await dispatchSlashCommand("/new", slashContext); }}
               onOpenLogin={() => { dialogs.open("login"); }}
               onCopyText={(text, label) => { clipboard.copy(text); showToast(`Copied ${label} to clipboard`, 1500); }}

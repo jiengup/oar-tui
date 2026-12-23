@@ -234,13 +234,15 @@ export function createHostController(options: HostControllerOptions = {}): HostC
         }
 
         const runtime = requireRuntime(stored.runtimeId);
-        await teardownActive("resume_session");
-
+        const previous = activeAttachment;
+        const isSameSession = previous?.updatedRecord.id === stored.id;
+        if (isSameSession) { await teardownActive("resume_session"); } else { activeAttachment = null; }
         const hydrated = loadSessionHistory(cache, stored);
         emit({
           mode: "resuming", runtimeId: runtime.id, activeRecord: stored,
           view: hydrated.view, tasks: hydrated.tasks, capabilities: null, stall: null, error: null,
         });
+        if (!isSameSession && previous !== null) { await previous.teardown("resume_session"); }
 
         let installation: AvailableInstallation | null = null;
         try {
