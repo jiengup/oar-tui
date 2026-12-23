@@ -2,6 +2,7 @@ export {
   DEFAULT_USER_PREFERENCES,
   atomicWriteJson,
   createSessionIndexStore,
+  mergeUserPreferences,
   resolveStateDir,
 } from "./session-store.js";
 export type {

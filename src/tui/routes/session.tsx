@@ -2,12 +2,13 @@ import type { ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
 import { createEffect, createMemo, Show, type JSX } from "solid-js";
 import type { HostController, HostSnapshot } from "../../host/index.js";
 import type { TranscriptStore } from "../../projection/index.js";
-import { InteractiveDock } from "../components/dock/interactive-dock.js";
 import {
+  ComposerConfigBar,
+  InteractiveDock,
   PromptTextarea,
+  QueuedPromptDock,
   type PromptComposerHandle,
-} from "../components/dock/prompt-textarea.js";
-import { QueuedPromptDock } from "../components/dock/queued-dock.js";
+} from "../components/dock/index.js";
 import { TranscriptView } from "../components/transcript/index.js";
 import type { SlashSuggestion } from "../slash-commands.js";
 import { useTheme, type ThemePalette } from "../theme.js";
@@ -25,6 +26,9 @@ export interface TranscriptSlotProps {
 export interface SessionRouteProps {
   readonly snapshot: HostSnapshot;
   readonly store: TranscriptStore;
+  readonly selectedRuntimeId?: string | undefined;
+  readonly selectedModel?: string | undefined;
+  readonly selectedEffort?: string | undefined;
   readonly focused: boolean;
   readonly interruptArmed: boolean;
   readonly toast?: string | null;
@@ -61,6 +65,13 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
       composerHandle?.blur();
     }
   });
+
+  const effectiveRuntimeId = (): string =>
+    props.snapshot.runtimeId ?? props.selectedRuntimeId ?? "";
+  const effectiveModel = (): string | undefined =>
+    props.snapshot.view.model ?? props.snapshot.activeRecord?.model ?? props.selectedModel;
+  const effectiveEffort = (): string | undefined =>
+    props.snapshot.activeRecord?.effort ?? props.selectedEffort;
 
   const headerTitle = (): string => {
     const title = props.snapshot.activeRecord?.title ?? "Session";
@@ -191,6 +202,12 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
         <Show when={props.toast !== null && props.toast !== undefined}>
           <text fg={palette().accent}>{props.toast ?? ""}</text>
         </Show>
+
+        <ComposerConfigBar
+          runtimeId={effectiveRuntimeId()}
+          model={effectiveModel()}
+          effort={effectiveEffort()}
+        />
 
         <PromptTextarea
           placeholder={composerPlaceholder()}

@@ -1,6 +1,6 @@
 import type { ProviderLoginEvent, ProviderLoginPrompt } from "@botiverse/oar";
 import { useKeyboard } from "@opentui/solid";
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onMount, Show, type JSX } from "solid-js";
 import type { HostController, HostSnapshot, LoginFlowState, RuntimeProbeSummary } from "../../../host/index.js";
 import { DialogFrame } from "../../primitives/index.js";
 import { useTheme } from "../../theme.js";
@@ -17,13 +17,13 @@ export interface RuntimeLoginDialogProps {
   readonly onClose: () => void;
 }
 
-function formatRuntimeLine(rt: RuntimeProbeSummary, isActive: boolean, isSelected: boolean): string {
+function formatRuntimeLine(rt: RuntimeProbeSummary, isActive: boolean, isSelected: boolean, isLoading: boolean): string {
   const prefix = isSelected ? "▸ " : "  ";
   const activeTag = isActive ? " (active)" : "";
   const install = rt.installation.kind === "available"
     ? ("version" in rt.installation ? (rt.installation.version ?? "installed") : "bundled")
     : rt.installation.kind;
-  const auth = rt.authStatus === undefined ? "auth:?" : rt.authStatus.kind;
+  const auth = rt.authStatus === undefined ? (isLoading ? "auth: checking..." : "auth:?") : rt.authStatus.kind;
   return `${prefix}${rt.name} [${rt.id}]${activeTag} · ${install} · ${auth}`;
 }
 
@@ -42,12 +42,26 @@ function formatLoginEvent(event: ProviderLoginEvent): string {
 export function RuntimeLoginDialog(props: RuntimeLoginDialogProps): JSX.Element {
   const { palette } = useTheme();
   const [selectedIndex, setSelectedIndex] = createSignal(0);
+  const [hasAlignedSelection, setHasAlignedSelection] = createSignal(false);
+  const [probing, setProbing] = createSignal(true);
+  const [probeError, setProbeError] = createSignal<string | null>(null);
   const [promptInput, setPromptInput] = createSignal("");
   const [selectOptionIdx, setSelectOptionIdx] = createSignal(0);
   const [loginError, setLoginError] = createSignal<string | null>(null);
 
   const loginState = (): LoginFlowState => props.snapshot.loginFlow;
   const runtimes = (): readonly RuntimeProbeSummary[] => props.snapshot.runtimes;
+
+  createEffect(() => {
+    if (hasAlignedSelection()) {
+      return;
+    }
+    const idx = runtimes().findIndex((rt) => rt.id === props.selectedRuntimeId);
+    if (idx !== -1) {
+      setSelectedIndex(idx);
+      setHasAlignedSelection(true);
+    }
+  });
 
   const startLoginFor = async (runtimeId: string): Promise<void> => {
     setLoginError(null);
@@ -60,11 +74,20 @@ export function RuntimeLoginDialog(props: RuntimeLoginDialogProps): JSX.Element 
     }
   };
 
-  onMount(() => {
-    const idx = runtimes().findIndex((rt) => rt.id === props.selectedRuntimeId);
-    if (idx !== -1) {
-      setSelectedIndex(idx);
+  const loadRuntimes = async (): Promise<void> => {
+    setProbing(true);
+    setProbeError(null);
+    try {
+      await props.host.probeRuntimes();
+    } catch (error: unknown) {
+      setProbeError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setProbing(false);
     }
+  };
+
+  onMount(() => {
+    void loadRuntimes();
     if (props.autoStartLogin === true && props.selectedRuntimeId.length > 0) {
       void startLoginFor(props.selectedRuntimeId);
     }
@@ -212,40 +235,26 @@ export function RuntimeLoginDialog(props: RuntimeLoginDialogProps): JSX.Element 
           : "Type a value · Enter submit · ← back")}
       onClose={handleClose}
     >
-      <DialogList items={runtimes()} index={selectedIndex()}>
-        {(rt, isSelected) => {
-          const isActive = (): boolean => rt.id === props.selectedRuntimeId;
-          return (
-            <box
-              flexDirection="row"
-              justifyContent="space-between"
-              paddingLeft={1}
-              paddingRight={1}
-              backgroundColor={isSelected() ? palette().selectionBg : palette().surfaceElevated}
-            >
-              <text
-                height={1}
-                truncate={true}
-                fg={isSelected() ? palette().selectionFg : palette().fg}
-                onMouseUp={() => {
-                  props.onSelectRuntime(rt.id);
-                  props.onClose();
-                }}
-              >
-                {formatRuntimeLine(rt, isActive(), isSelected())}
-              </text>
-              <text
-                height={1}
-                truncate={true}
-                fg={isSelected() ? palette().selectionFg : palette().accent}
-                onMouseUp={() => { void startLoginFor(rt.id); }}
-              >
-                [Login]
-              </text>
-            </box>
-          );
-        }}
-      </DialogList>
+      <Show when={probing()}><text fg={palette().accent}>Loading runtime details...</text></Show>
+      <Show when={probeError() !== null}><text fg={palette().error}>{probeError() ?? ""}</text></Show>
+      <Show
+        when={runtimes().length > 0}
+        fallback={<Show when={!probing()}><text fg={palette().muted}>No runtimes available.</text></Show>}
+      >
+        <DialogList items={runtimes()} index={selectedIndex()}>
+          {(rt, isSelected) => {
+            const isActive = (): boolean => rt.id === props.selectedRuntimeId;
+            return (
+              <box flexDirection="row" justifyContent="space-between" paddingLeft={1} paddingRight={1} backgroundColor={isSelected() ? palette().selectionBg : palette().surfaceElevated}>
+                <text height={1} truncate={true} fg={isSelected() ? palette().selectionFg : palette().fg} onMouseUp={() => { props.onSelectRuntime(rt.id); props.onClose(); }}>
+                  {formatRuntimeLine(rt, isActive(), isSelected(), probing())}
+                </text>
+                <text height={1} truncate={true} fg={isSelected() ? palette().selectionFg : palette().accent} onMouseUp={() => { void startLoginFor(rt.id); }}>[Login]</text>
+              </box>
+            );
+          }}
+        </DialogList>
+      </Show>
 
       <Show when={loginError() !== null}>
         <text fg={palette().error}>{loginError() ?? ""}</text>

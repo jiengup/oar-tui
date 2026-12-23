@@ -121,6 +121,7 @@ export interface HostController {
     answer: UserQuestionAnswer,
   ) => Promise<AnswerQuestionOutcome | null>;
   readonly setApprovalPolicy: (policy: ApprovalPolicy) => void;
+  readonly updatePreferences: (patch: Partial<UserPreferences>) => void;
   readonly dispose: (reason?: string) => Promise<void>;
 }
 

@@ -216,30 +216,39 @@ export async function probeRuntimeSummary(
   runtime: Runtime,
   installations: Map<string, AvailableInstallation>,
   probeInstall: (rt: Runtime) => Promise<InstallationSnapshot> = probeInstallation,
+  onPartial?: (summary: RuntimeProbeSummary) => void,
 ): Promise<RuntimeProbeSummary> {
   const installation = await probeInstall(runtime);
   if (installation.kind !== "available") {
     installations.delete(runtime.id);
-    return {
+    const unavailable: RuntimeProbeSummary = {
       id: runtime.id,
       name: runtime.brand.name,
       ...(runtime.minVersion === undefined ? {} : { minVersion: runtime.minVersion }),
       installation,
     };
+    onPartial?.(unavailable);
+    return unavailable;
   }
   installations.set(runtime.id, installation);
   const versionAdvice =
     installation.via === "executable" && installation.version !== undefined
       ? checkSuggestedVersion(runtime.id, installation.version)
       : null;
-  const authStatus =
-    runtime.authStatus === undefined ? undefined : await runtime.authStatus(installation);
-  return {
+  const baseSummary: RuntimeProbeSummary = {
     id: runtime.id,
     name: runtime.brand.name,
     ...(runtime.minVersion === undefined ? {} : { minVersion: runtime.minVersion }),
     installation,
     ...(versionAdvice === null ? {} : { versionAdvice }),
+  };
+  onPartial?.(baseSummary);
+  const authStatus =
+    runtime.authStatus === undefined ? undefined : await runtime.authStatus(installation);
+  const fullSummary: RuntimeProbeSummary = {
+    ...baseSummary,
     ...(authStatus === undefined ? {} : { authStatus }),
   };
+  onPartial?.(fullSummary);
+  return fullSummary;
 }
