@@ -18,6 +18,7 @@ import type { SessionView, StallInfo, TaskMap } from "@botiverse/oar/observe";
 import type { SuggestedVersionAdvice } from "@botiverse/oar/suggested-versions";
 import type {
   ApprovalPolicy,
+  SessionCacheStore,
   SessionIndexStore,
   StoredSessionRecord,
   UserPreferences,
@@ -50,7 +51,7 @@ export interface HostError {
   readonly expectedCwd?: string;
 }
 
-export type SessionConnectionMode = "idle" | "live" | "readonly_replay";
+export type SessionConnectionMode = "idle" | "resuming" | "live" | "readonly_replay";
 
 export interface HostSnapshot {
   readonly mode: SessionConnectionMode;
@@ -84,6 +85,7 @@ export interface ResumeSessionInput {
 export interface HostControllerOptions {
   readonly catalog?: RuntimeCatalog;
   readonly store?: SessionIndexStore;
+  readonly cache?: SessionCacheStore;
   readonly stateDir?: string;
   readonly stallAfterMs?: number;
   readonly recorderName?: string;
@@ -94,6 +96,7 @@ export type HostListener = (snapshot: HostSnapshot) => void;
 export interface HostController {
   readonly catalog: RuntimeCatalog;
   readonly store: SessionIndexStore;
+  readonly cache: SessionCacheStore;
   readonly loginFlow: LoginFlowController;
   readonly getSnapshot: () => HostSnapshot;
   readonly subscribe: (listener: HostListener) => () => void;

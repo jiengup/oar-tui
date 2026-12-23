@@ -130,23 +130,23 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
 
   const uninstallSignals = props.installSignalHandlers === false ? undefined : exitLatch.installSignalHandlers();
 
-  const hydrate = async (): Promise<void> => {
-    if (props.initialThemeMode === undefined) {
-      const detected = await renderer.waitForThemeMode(200);
-      if (detected === "light" || detected === "dark") {
-        setThemeMode(detected);
-      }
-    }
-    const probed = await props.host.probeRuntimes();
-    if (selectedRuntimeId().length === 0 && probed[0] !== undefined) {
-      setSelectedRuntimeId(probed[0].id);
-    }
-    if (props.initialResumeId !== undefined) {
-      await props.host.resumeStoredSession({ storedId: props.initialResumeId, overrideCwd: props.cwd });
-    }
+  const runResume = async (): Promise<void> => {
+    if (props.initialResumeId === undefined) { return; }
+    try { await props.host.resumeStoredSession({ storedId: props.initialResumeId, overrideCwd: props.cwd }); } catch { /* Surfaced via snapshot.error. */ }
+  };
+  const runTheme = async (): Promise<void> => {
+    if (props.initialThemeMode !== undefined) { return; }
+    const detected = await renderer.waitForThemeMode(200);
+    if (detected === "light" || detected === "dark") { setThemeMode(detected); }
+  };
+  const runProbe = async (): Promise<void> => {
+    try {
+      const probed = await props.host.probeRuntimes();
+      if (selectedRuntimeId().length === 0 && probed[0] !== undefined) { setSelectedRuntimeId(probed[0].id); }
+    } catch { /* Best-effort background runtime probe. */ }
   };
 
-  onMount(() => { void hydrate(); });
+  onMount(() => { void Promise.all([runResume(), runTheme(), runProbe()]); });
   onCleanup(() => {
     unsubscribeHost();
     interruptLatch.dispose();
