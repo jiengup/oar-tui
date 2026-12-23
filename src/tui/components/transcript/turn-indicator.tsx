@@ -1,3 +1,4 @@
+import { TextAttributes } from "@opentui/core";
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import type { TranscriptViewProps } from "./types.js";
 
@@ -30,8 +31,13 @@ export function TurnIndicator(props: { readonly view: TranscriptViewProps }): JS
     <box paddingLeft={1} flexShrink={0}>
       <box flexDirection="row" gap={1} height={1}>
         <Spinner color={view.theme.accent} />
-        <text fg={view.theme.accent} height={1} wrapMode="none" truncate={true}>{label()}</text>
-        <Show when={store.status.detail}>
+        <text fg={view.theme.accent} attributes={TextAttributes.BOLD} flexShrink={0} height={1} wrapMode="none" truncate={true}>{label()}</text>
+        <Show when={label() === store.status.label && store.status.command}>
+          {(command) => (
+            <text fg={view.theme.fg} height={1} wrapMode="none" truncate={true}>{command()}</text>
+          )}
+        </Show>
+        <Show when={label() === store.status.label && store.status.detail}>
           {(detail) => (
             <text fg={view.theme.muted} height={1} wrapMode="none" truncate={true}>{`· ${detail()}`}</text>
           )}

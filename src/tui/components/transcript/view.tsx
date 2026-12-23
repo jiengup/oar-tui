@@ -1,13 +1,26 @@
 import { useRenderer, type JSX } from "@opentui/solid";
-import { For, Show, createMemo, createSelector, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import type { TranscriptItem, TranscriptStore } from "../../../projection/index.js";
 import { ToolCard } from "./tool.js";
 import { TurnIndicator } from "./turn-indicator.js";
 import type { Item, TranscriptViewProps } from "./types.js";
 
+// The live indicator owns root tool activity. Keep failures, nested tasks
+// and any reasoning grouped with a tool accessible in the transcript.
+function visibleItem(item: TranscriptItem | undefined, live: boolean): TranscriptItem | undefined {
+  if (item === undefined || item.subagentKey !== undefined) { return item; }
+  if (item.kind === "tool_block") {
+    const { result } = item.tool.part;
+    return result === "failed" || (!live && result === "running") ? item : undefined;
+  }
+  if (item.kind === "tool_group" && item.failed === 0 && (live || item.runningCallId === undefined)) {
+    return item.parts.some((part) => part.kind === "reasoning") ? item : undefined;
+  }
+  return item;
+}
+
 export function TranscriptView(props: TranscriptViewProps): JSX.Element {
   const active = (): boolean => props.isStreaming !== false && props.store.status.kind === "running";
-  const follows = createSelector(() => active() ? props.store.status.afterKey : undefined);
   return (
     <scrollbox
       ref={(el) => props.scrollboxRef?.(el)}
@@ -22,7 +35,7 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
         fallback={<Show when={!active()}><text fg={props.theme.muted}>{props.emptyHint ?? ""}</text></Show>}
       >
         {(row) => (
-          <Show keyed when={props.store.itemsByKey[row.key]}>
+          <Show keyed when={visibleItem(props.store.itemsByKey[row.key], active())}>
             {(item) => (
               <box
                 flexShrink={0}
@@ -32,15 +45,12 @@ export function TranscriptView(props: TranscriptViewProps): JSX.Element {
                 border={item.subagentKey === undefined ? [] : ["left"]}
               >
                 {renderItem(item, props)}
-                <Show when={row.kind === "user" && follows(row.key)}>
-                  <box marginTop={1}><TurnIndicator view={props} /></box>
-                </Show>
               </box>
             )}
           </Show>
         )}
       </For>
-      <Show when={active() && props.store.status.afterKey === undefined}>
+      <Show when={active()}>
         <TurnIndicator view={props} />
       </Show>
     </scrollbox>

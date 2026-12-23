@@ -3,29 +3,23 @@ import type { ProjectedTool, ProjectionContext, TranscriptItem } from "./transcr
 
 export type TurnStatus = AgentStatus & {
   readonly label: string;
-  readonly afterKey?: string;
+  readonly command?: string;
   readonly detail?: string;
   readonly stall?: string;
 };
 
 export function createTurnStatus(status: AgentStatus, context: ProjectionContext): {
-  readonly observe: (key: string, item: TranscriptItem) => void;
+  readonly observe: (item: TranscriptItem) => void;
   readonly endTurn: () => void;
   readonly current: () => TurnStatus;
 } {
-  let afterKey: string | null = null;
   const tools: ProjectedTool[] = [];
   const collect = (tool: ProjectedTool): void => {
     if (tool.part.result === "running") { tools.push(tool); }
   };
-  const observe = (key: string, item: TranscriptItem): void => {
+  const observe = (item: TranscriptItem): void => {
     if (status.kind === "idle" || item.subagentKey !== undefined) { return; }
-    if (item.kind === "user") {
-      const { state, turn } = item.input;
-      if (turn?.state !== "queued" && state !== "dropped" && state !== "rejected" && state !== "withdrawn") {
-        afterKey = key;
-      }
-    } else if (item.kind === "tool_block") {
+    if (item.kind === "tool_block") {
       collect(item.tool);
     } else if (item.kind === "tool_group") {
       for (const part of item.parts) {
@@ -45,20 +39,26 @@ export function createTurnStatus(status: AgentStatus, context: ProjectionContext
       callId: tool.part.callId,
       ...(tool.part.inputPartial === true ? { writing: true } : {}),
     };
+    const command = stop === undefined && tool?.action.kind === "run_command" && tool.part.inputPartial !== true
+      ? tool.action.command?.slice(0, 160).replaceAll(/\s+/gu, " ").trim()
+      : undefined;
     const label = stop === undefined ? phaseLabel(activePhase, context.runtimeId ?? undefined) : "Stopping turn";
-    const detail = stop === undefined && tool !== undefined ? toolDetail(tool, tools.length, label) : undefined;
+    const hasCommand = command !== undefined && command.length > 0;
+    const detail = hasCommand
+      ? (tools.length > 1 ? `${tools.length} active` : undefined)
+      : (stop === undefined && tool !== undefined ? toolDetail(tool, tools.length, label) : undefined);
     const { stall } = context;
     return {
       ...status,
-      label,
-      ...(afterKey === null ? {} : { afterKey }),
+      label: hasCommand ? "running" : label,
+      ...(hasCommand ? { command } : {}),
       ...(detail === undefined ? {} : { detail }),
       ...(stall?.sinceSeq === status.sinceSeq
         ? { stall: `Silent ${Math.max(1, Math.round(stall.silentForMs / 1000))}s (last: ${stall.lastRecordKind})` }
         : {}),
     };
   };
-  return { observe, current, endTurn: (): void => { afterKey = null; tools.length = 0; } };
+  return { observe, current, endTurn: (): void => { tools.length = 0; } };
 }
 
 function toolDetail(tool: ProjectedTool, count: number, label: string): string | undefined {

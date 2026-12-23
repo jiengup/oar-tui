@@ -236,7 +236,7 @@ export function projectTranscript(
       ]);
       rows.push({ key, kind: item.kind });
       itemsByKey[key] = item;
-      if (message.kind !== "activity") { status.observe(key, item); }
+      if (message.kind !== "activity") { status.observe(item); }
       if (item.kind === "notice") {
         notices.push(item);
       }

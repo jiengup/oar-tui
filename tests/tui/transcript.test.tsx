@@ -78,7 +78,7 @@ async function mount(initial: ProjectedTranscript, height = 20) {
   return { ...setup, update, scroll, stop, locate, click };
 }
 
-test("100 deltas keep the adopted turn indicator, both content rows and markdown mounted", async () => {
+test("100 deltas keep the adopted turn indicator, the text row and markdown mounted", async () => {
   const context = { runtimeId: "codex" };
   let view = fold(
     frame(
@@ -95,8 +95,8 @@ test("100 deltas keep the adopted turn indicator, both content rows and markdown
       descendants(ui.scroll).filter((node) => node instanceof MarkdownRenderable);
     const markdown = new Set(mounted());
     expect(markdown.size).toBe(1);
-    expect(ui.captureCharFrame()).toContain("Running command · pwd");
-    expect(rows.size).toBe(3);
+    expect(ui.captureCharFrame()).toContain("running pwd");
+    expect(rows.size).toBe(2);
     for (let seq = 2; seq <= 101; seq += 1) {
       view = reduceSessionView(
         view,
@@ -116,11 +116,11 @@ test("100 deltas keep the adopted turn indicator, both content rows and markdown
       // oxlint-disable-next-line no-await-in-loop -- Each delta must reach its own native frame.
       await ui.renderOnce();
     }
-    expect(rows.size).toBe(3);
+    expect(rows.size).toBe(2);
     expect(markdown.size).toBe(1);
     expect(ui.captureCharFrame()).toContain(`answer${"x".repeat(100)}`);
-    expect(ui.captureCharFrame()).toContain("$ pwd");
-    expect(ui.captureCharFrame()).toContain("y".repeat(100));
+    expect(ui.captureCharFrame()).not.toContain("$ pwd");
+    expect(ui.captureCharFrame()).not.toContain("yyyy");
   } finally {
     await ui.dispose();
   }
@@ -187,13 +187,15 @@ test("both disclosure headers protect selections and toggle on a click", async (
       expect(ui.captureCharFrame()).not.toContain(detail);
     };
     await toggle("Reasoning", "Hidden detail");
-    await toggle("Read 2 files", "File contents");
+    await toggle("Read 2 files", "failed · read_file");
+    await ui.click("Read 2 files");
+    expect(ui.captureCharFrame()).not.toContain("File contents");
   } finally {
     await ui.dispose();
   }
 });
 
-test("renders each file in a separate native diff and preserves command status", async () => {
+test("hides tool output and patches, retaining a short failure summary", async () => {
   const hunk = "@@ -1 +1 @@\n-old\n+new";
   const diff = ["one.ts", "two.ts"]
     .map(
@@ -207,8 +209,8 @@ test("renders each file in a separate native diff and preserves command status",
       {
         kind: "tool_call_ended",
         callId: "a",
-        result: "ok",
-        exitCode: 0,
+        result: "failed",
+        exitCode: 1,
         content: [{ type: "text", text: `before patch\n${diff}after patch` }],
       },
       {
@@ -222,13 +224,9 @@ test("renders each file in a separate native diff and preserves command status",
   const ui = await mount(projectTranscript(view, { runtimeId: "codex" }), 30);
   try {
     const diffs = descendants(ui.scroll).filter((node) => node instanceof DiffRenderable);
-    expect(diffs).toHaveLength(3);
-    expect(ui.captureCharFrame()).toContain("exit 0");
-    expect(ui.captureCharFrame()).toContain("before patch");
-    expect(ui.captureCharFrame()).toContain("after patch");
-    for (const name of ["one", "two", "three"]) {
-      expect(ui.captureCharFrame()).toContain(`new-${name}.ts`);
-    }
+    expect(diffs).toHaveLength(0);
+    expect(ui.captureCharFrame()).toContain("failed · exit 1 · git diff");
+    expect(ui.captureCharFrame()).not.toMatch(/before patch|after patch|new-.*ts/u);
   } finally {
     await ui.dispose();
   }

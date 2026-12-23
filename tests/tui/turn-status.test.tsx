@@ -45,7 +45,7 @@ test("the live indicator follows the active dock and stays hidden during replay"
   }
 });
 
-test("only the glyph animates after the current input, through tool, text and abort", async () => {
+test("only the glyph animates at the transcript tail, through tool, text and abort", async () => {
   const [store, setStore] = createTranscriptStore();
   const ui = await testRender(
     () => <TranscriptView store={store} theme={theme} syntaxStyle={SyntaxStyle.create(useRenderer().nativeScene)} />,
@@ -74,10 +74,12 @@ test("only the glyph animates after the current input, through tool, text and ab
       kind: "tool_call_started", tool: "commandExecution", callId: "run", input: "npm test",
     }));
     const command = await render();
-    expect(command).toMatch(/second input\s+⠙ Running command · npm test.*Reasoning.*\$ npm test/su);
+    expect(command).toMatch(/second input.*Reasoning.*⠙ running npm test/su);
     view = reduceSessionView(view, frame(6, { kind: "tool_call_ended", callId: "run", result: "ok" },
       { kind: "text_delta", text: "partial reply" }));
-    expect(await render()).toContain("⠙ Responding");
+    const reply = await render();
+    expect(reply).toMatch(/partial reply\s+⠙ Responding/su);
+    expect(reply).not.toContain("npm test");
     view = reduceSessionView(view, request(7, { kind: "abort" }));
     expect(await render()).toContain("⠙ Stopping turn");
     view = reduceSessionView(view, frame(8, { kind: "turn_ended", outcome: { kind: "aborted" } }));
