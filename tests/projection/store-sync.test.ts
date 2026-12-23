@@ -98,7 +98,7 @@ test("updates tool previews in place and accepts a late result in a sealed turn"
     throw new Error("Expected command row");
   }
   const item = store.itemsByKey[row.key];
-  expect(store.status.label).toBe("Running command");
+  expect(store.status).toMatchObject({ label: "running", command: "pwd" });
   expect(item).toMatchObject({ kind: "tool_block", tool: { action: { command: "pwd" } } });
   for (let seq = 2; seq < 102; seq += 1) {
     view = reduceSessionView(

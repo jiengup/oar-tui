@@ -33,7 +33,7 @@ test.each(["Esc", "/abort"])("%s removes the live indicator without a lingering 
     });
     const running = ui.captureCharFrame();
     expect(running.split("\n")[0]).not.toContain("Running");
-    expect(running).toMatch(/check project\s+. Running inspect_files.*Partial reply/su);
+    expect(running).toMatch(/check project.*Partial reply\s+. Running inspect_files/su);
     if (method === "Esc") {
       ui.mockInput.pressEscape();
       await delay(50);

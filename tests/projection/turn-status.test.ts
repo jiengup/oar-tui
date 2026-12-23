@@ -12,7 +12,7 @@ test("shows root tool details only after arguments are complete, including paral
       { kind: "tool_call_input_delta", callId: "b", delta: '{"CommandLine":"partial' }),
   );
   const writing = projectTranscript(view, context);
-  expect(writing.status.afterKey).toBe(writing.rows[0]?.key);
+  expect(writing.status.command).toBeUndefined();
   expect(writing.status.detail).toBe("2 active · run_command");
   expect(writing.status.label).toMatch(/Preparing/u);
   const running = reduceSessionView(view, frame(4, {
@@ -23,7 +23,7 @@ test("shows root tool details only after arguments are complete, including paral
     agentPath: ["worker"],
   });
   expect(projectTranscript(withChild, context).status).toMatchObject({
-    label: "Running command", detail: "2 active · npm test",
+    label: "running", command: "npm test", detail: "2 active",
   });
   const remaining = reduceSessionView(withChild, frame(6, { kind: "tool_call_ended", callId: "b", result: "ok" }));
   expect(projectTranscript(remaining, context).status).toMatchObject({ label: "Reading file", detail: "main.ts" });
@@ -47,7 +47,7 @@ test("a rejected interrupt restores the active phase and silence warnings stay w
   const ended = reduceSessionView(refused, frame(5, { kind: "turn_ended", outcome: { kind: "completed" } }));
   const next = reduceSessionView(ended, frame(6, { kind: "turn_active" }));
   const projected = projectTranscript(next, { stall });
-  expect(projected.status.afterKey).toBeUndefined();
+  expect(projected.status.command).toBeUndefined();
   expect(projected.status.stall).toBeUndefined();
   expect(projected.notices.map((notice) => notice.text)).not.toContain("Turn aborted");
 });
