@@ -1,5 +1,5 @@
 import type { KeyEvent, PasteEvent, TextareaOptions, TextareaRenderable } from "@opentui/core";
-import { createMemo, createSignal, Show, type JSX } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, Show, type JSX } from "solid-js";
 import type { SlashSuggestion } from "../../slash-commands.js";
 import { useTheme } from "../../theme.js";
 import { SlashSuggestions } from "./slash-suggestions.js";
@@ -211,6 +211,10 @@ export function PromptTextarea(props: PromptTextareaProps): JSX.Element {
       <textarea
         ref={(el) => {
           editor = el;
+          // Blurring alone still lets a mouse click focus the native editor.
+          createRenderEffect(() => {
+            el.focusable = props.disabled !== true;
+          });
           props.handleRef?.(handle);
         }}
         focused={props.focused ?? true}

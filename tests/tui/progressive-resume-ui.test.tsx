@@ -93,6 +93,14 @@ describe("OarTuiApp progressive resume rendering", () => {
       expect(resumingFrame).toContain("Cached assistant reply for First user prompt");
       expect(resumingFrame).toContain("Reconnecting to session...");
 
+      const row = resumingFrame.split("\n").findIndex((line) => line.includes("Reconnecting to session..."));
+      await setup.mockMouse.click(6, row, 0, { delayMs: 0 });
+      await setup.mockInput.typeText("blocked");
+      await setup.mockInput.pasteBracketedText("pasted");
+      await setup.renderOnce();
+      expect(setup.captureCharFrame()).toContain("Reconnecting to session...");
+      expect(setup.captureCharFrame()).not.toMatch(/blocked|pasted/u);
+
       // Complete handshake while slow-rt probe is STILL pending.
       handshakeGate.resolve();
       await delay(40);
@@ -103,6 +111,9 @@ describe("OarTuiApp progressive resume rendering", () => {
       expect(liveFrame.split("\n")[0]?.trim()).toBe("demo-rt · scripted-1 · First user prompt");
       expect(liveFrame).toContain("Message the agent...");
       expect(liveFrame).toContain("Cached assistant reply for First user prompt");
+      await setup.mockInput.typeText("ready");
+      await setup.renderOnce();
+      expect(setup.captureCharFrame()).toContain("ready");
     } finally {
       handshakeGate.resolve();
       slowProbeGate.resolve({ kind: "available", via: "bundled" });
