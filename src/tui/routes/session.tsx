@@ -52,13 +52,16 @@ function formatStallBanner(snapshot: HostSnapshot): string | null {
 
 export function SessionRoute(props: SessionRouteProps): JSX.Element {
   const { palette, syntaxStyle } = useTheme();
+  const isResuming = (): boolean => props.snapshot.mode === "resuming";
+  const isReadOnly = (): boolean => props.snapshot.mode === "readonly_replay";
   const isBusy = (): boolean => props.store.status.kind !== "idle";
   const canWithdraw = (): boolean => props.snapshot.capabilities?.canWithdraw === true;
   const canStopTask = (): boolean => props.snapshot.capabilities?.canStopTask === true;
   const stallLabel = (): string | null => formatStallBanner(props.snapshot);
   const hasInteractiveDock = (): boolean =>
     props.store.pendingApprovals.length > 0 || props.store.pendingQuestions.length > 0;
-  const composerFocused = (): boolean => props.focused && !hasInteractiveDock();
+  const composerDisabled = (): boolean => isReadOnly() || isResuming();
+  const composerFocused = (): boolean => props.focused && !hasInteractiveDock() && !composerDisabled();
   let composerHandle: PromptComposerHandle | null = null;
 
   createEffect(() => {
@@ -74,7 +77,12 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
     const rt = props.snapshot.runtimeId ?? "none";
     const model = props.snapshot.view.model ?? props.snapshot.activeRecord?.model;
     const modelSuffix = model === undefined ? "" : ` · ${model}`;
-    const modeSuffix = props.snapshot.mode === "readonly_replay" ? " [read-only replay]" : "";
+    let modeSuffix = "";
+    if (isReadOnly()) {
+      modeSuffix = " [read-only replay]";
+    } else if (isResuming()) {
+      modeSuffix = " [reconnecting...]";
+    }
     return `${rt}${modelSuffix} · ${title}${modeSuffix}`;
   };
 
@@ -102,7 +110,10 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
   };
 
   const composerPlaceholder = (): string => {
-    if (props.snapshot.mode === "readonly_replay") {
+    if (isResuming()) {
+      return "Reconnecting to session...";
+    }
+    if (isReadOnly()) {
       return "Read-only replay · type /new to open a live session";
     }
     if (isBusy()) {
@@ -132,8 +143,8 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
           <Show when={stallLabel() !== null}>
             <text fg={palette().warning}>{stallLabel() ?? ""}</text>
           </Show>
-          <text fg={isBusy() ? palette().warning : palette().success}>
-            {props.store.status.label}
+          <text fg={isResuming() || isBusy() ? palette().warning : palette().success}>
+            {isResuming() ? "reconnecting" : props.store.status.label}
           </text>
         </box>
       </box>
@@ -201,7 +212,7 @@ export function SessionRoute(props: SessionRouteProps): JSX.Element {
         <PromptTextarea
           placeholder={composerPlaceholder()}
           focused={composerFocused()}
-          disabled={props.snapshot.mode === "readonly_replay"}
+          disabled={composerDisabled()}
           suggestions={props.suggestions}
           onSubmit={props.onSubmitPrompt}
           handleRef={(handle) => {
