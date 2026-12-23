@@ -4,6 +4,7 @@ import { initialSessionView, initialTaskState, type SessionView, type TaskMap } 
 import {
   createSessionCache,
   createSessionIndexStore,
+  mergeUserPreferences,
   type ApprovalPolicy,
   type StoredSessionRecord,
   type UserPreferences,
@@ -164,9 +165,14 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     },
 
     probeRuntimes: async (): Promise<readonly RuntimeProbeSummary[]> => {
+      const ordered = catalog.list();
+      const partialById = new Map<string, RuntimeProbeSummary>();
+      const emitIncremental = (): void => {
+        emit({ runtimes: ordered.flatMap((rt) => { const s = partialById.get(rt.id); return s === undefined ? [] : [s]; }) });
+      };
       const results = await Promise.all(
-        catalog.list().map(async (rt) => {
-          const summary = await probeRuntimeSummary(rt, installationCache.available, installationCache.probeCoalesced);
+        ordered.map(async (rt) => {
+          const summary = await probeRuntimeSummary(rt, installationCache.available, installationCache.probeCoalesced, (p) => { partialById.set(rt.id, p); emitIncremental(); });
           return summary;
         }),
       );
@@ -177,14 +183,11 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     checkAuth: async (runtimeId: string): Promise<AuthStatus> => {
       const runtime = requireRuntime(runtimeId);
       const installation = await resolveAvailableInstallation(runtime);
-      if (runtime.authStatus === undefined) {
-        return { kind: "unknown", detail: "Runtime does not expose authStatus." };
-      }
+      if (runtime.authStatus === undefined) { return { kind: "unknown", detail: "Runtime does not expose authStatus." }; }
       const status = await runtime.authStatus(installation);
       emit({ runtimes: snapshot.runtimes.map((e) => (e.id === runtimeId ? { ...e, authStatus: status } : e)) });
       return status;
     },
-
     startLogin: async (runtimeId: string, loginOptions?: LoginOptions): Promise<LoginResult> => {
       const runtime = requireRuntime(runtimeId);
       const installation = await resolveAvailableInstallation(runtime);
@@ -193,19 +196,14 @@ export function createHostController(options: HostControllerOptions = {}): HostC
         try {
           const status = await runtime.authStatus(installation);
           emit({ runtimes: snapshot.runtimes.map((e) => (e.id === runtimeId ? { ...e, authStatus: status } : e)) });
-        } catch {
-          // Best-effort refresh after login completion.
-        }
+        } catch { /* Best-effort refresh after login completion. */ }
       }
       return result;
     },
-
     listModels: async (runtimeId: string, cwd: string): Promise<ListModelsResult> => {
       const runtime = requireRuntime(runtimeId);
       const installation = await resolveAvailableInstallation(runtime);
-      if (runtime.listModels === undefined) {
-        return { kind: "unsupported", reason: `${runtime.brand.name} does not expose listModels.` };
-      }
+      if (runtime.listModels === undefined) { return { kind: "unsupported", reason: `${runtime.brand.name} does not expose listModels.` }; }
       const result = await runtime.listModels(installation, { cwd });
       return result;
     },
@@ -280,17 +278,17 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     },
 
     setApprovalPolicy: (policy: ApprovalPolicy): void => {
-      const next: UserPreferences = { ...snapshot.preferences, approvalPolicy: policy };
+      const next = mergeUserPreferences(snapshot.preferences, { approvalPolicy: policy });
       store.writePreferences(next);
       emit({ preferences: next });
     },
-
+    updatePreferences: (patch: Partial<UserPreferences>): void => {
+      const next = mergeUserPreferences(snapshot.preferences, patch);
+      store.writePreferences(next);
+      emit({ preferences: next });
+    },
     dispose: async (reason = "host_dispose"): Promise<void> => {
-      await serial.run(async () => {
-        loginFlow.cancel();
-        await teardownActive(reason);
-        emit({ mode: "idle", capabilities: null, stall: null });
-      });
+      await serial.run(async () => { loginFlow.cancel(); await teardownActive(reason); emit({ mode: "idle", capabilities: null, stall: null }); });
     },
   };
 }

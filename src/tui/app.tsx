@@ -47,12 +47,28 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
   const [route, setRoute] = createSignal<TuiRoute>(
     initialSnapshot.activeRecord !== null || props.initialResumeId !== undefined ? "session" : "home",
   );
-  const [selectedRuntimeId, setSelectedRuntimeId] = createSignal<string>(
-    props.initialRuntimeId ?? initialSnapshot.preferences.defaultRuntimeId ?? props.host.catalog.ids()[0] ?? "",
+  const catalogRuntimes = props.host.catalog.list().map((rt) => ({ id: rt.id, name: rt.brand.name }));
+  const storedDefaultRt = initialSnapshot.preferences.defaultRuntimeId;
+  const initialRt = props.initialRuntimeId ?? (
+    storedDefaultRt !== undefined && props.host.catalog.get(storedDefaultRt) !== undefined
+      ? storedDefaultRt
+      : props.host.catalog.ids()[0] ?? ""
   );
-  const [selectedModel, setSelectedModel] = createSignal<string | undefined>(props.initialModel);
-  const [selectedEffort, setSelectedEffort] = createSignal<string | undefined>(props.initialEffort);
+  const [selectedRuntimeId, setSelectedRuntimeId] = createSignal<string>(initialRt);
+  const [selectedModel, setSelectedModel] = createSignal<string | undefined>(props.initialModel ?? initialSnapshot.preferences.defaultModel);
+  const [selectedEffort, setSelectedEffort] = createSignal<string | undefined>(props.initialEffort ?? initialSnapshot.preferences.defaultEffort);
   const [selectedServiceTier, setSelectedServiceTier] = createSignal<string | undefined>();
+  const selectRuntime = (id: string, announce = false): void => {
+    const changed = id !== selectedRuntimeId();
+    setSelectedRuntimeId(id);
+    if (changed) {
+      setSelectedModel(undefined); setSelectedEffort(undefined); setSelectedServiceTier(undefined);
+      props.host.updatePreferences({ defaultRuntimeId: id, defaultModel: "", defaultEffort: "" });
+    } else {
+      props.host.updatePreferences({ defaultRuntimeId: id });
+    }
+    if (announce) { showToast(`Runtime selected: ${id}`); }
+  };
   const [themeMode, setThemeMode] = createSignal<ThemeMode>(
     props.initialThemeMode ?? (renderer.themeMode === "light" ? "light" : "dark"),
   );
@@ -113,10 +129,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
 
   useSelectionHandler((selection) => {
     const text = selection.getSelectedText();
-    if (text.length > 0) {
-      clipboard.copy(text);
-      showToast("Copied selection to clipboard", 1500);
-    }
+    if (text.length > 0) { clipboard.copy(text); showToast("Copied selection to clipboard", 1500); }
   });
 
   const unsubscribeHost = props.host.subscribe((next) => {
@@ -141,19 +154,9 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     const detected = await renderer.waitForThemeMode(200);
     if (detected === "light" || detected === "dark") { setThemeMode(detected); }
   };
-  const runProbe = async (): Promise<void> => {
-    try {
-      const probed = await props.host.probeRuntimes();
-      if (selectedRuntimeId().length === 0 && probed[0] !== undefined) { setSelectedRuntimeId(probed[0].id); }
-    } catch { /* Best-effort background runtime probe. */ }
-  };
-
-  onMount(() => { void Promise.all([runResume(), runTheme(), runProbe()]); });
+  onMount(() => { void Promise.all([runResume(), runTheme()]); });
   onCleanup(() => {
-    unsubscribeHost();
-    interruptLatch.dispose();
-    clipboard.dispose();
-    uninstallSignals?.();
+    unsubscribeHost(); interruptLatch.dispose(); clipboard.dispose(); uninstallSignals?.();
     if (toastTimer !== null) { clearTimeout(toastTimer); }
   });
 
@@ -179,6 +182,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     setSelectedModel(selection.model);
     setSelectedEffort(selection.effort);
     setSelectedServiceTier(selection.serviceTier);
+    props.host.updatePreferences({ defaultModel: selection.model, defaultEffort: selection.effort ?? "" });
     const snap = snapshot();
     if (snap.mode === "live" && snap.capabilities?.canConfigure === true) {
       const outcome = await props.host.configureSession({
@@ -186,10 +190,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
         ...(selection.effort === undefined ? {} : { effort: selection.effort }),
         ...(selection.serviceTier === undefined ? {} : { serviceTier: selection.serviceTier }),
       });
-      if (outcome !== null && outcome.kind === "accepted") {
-        showToast(`Model updated: ${selection.model}`);
-        return;
-      }
+      if (outcome !== null && outcome.kind === "accepted") { showToast(`Model updated: ${selection.model}`); return; }
     }
     showToast(`Model set for next session: ${selection.model}`);
   };
@@ -229,10 +230,13 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
               <HomeRoute
                 snapshot={snapshot()}
                 cwd={props.cwd}
+                runtimes={catalogRuntimes}
                 selectedRuntimeId={selectedRuntimeId()}
+                selectedModel={selectedModel()}
+                selectedEffort={selectedEffort()}
                 focused={keymapMode() === "base"}
                 toast={toast()}
-                onSelectRuntime={(id) => { setSelectedRuntimeId(id); }}
+                onSelectRuntime={(id) => { selectRuntime(id); }}
                 suggestions={suggestions}
                 onSubmitPrompt={handlePromptSubmit}
                 onResumeSession={async (record) => {
@@ -246,6 +250,9 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
             <SessionRoute
               snapshot={snapshot()}
               store={transcriptStore}
+              selectedRuntimeId={selectedRuntimeId()}
+              selectedModel={selectedModel()}
+              selectedEffort={selectedEffort()}
               focused={keymapMode() === "base"}
               interruptArmed={interruptArmed()}
               toast={toast()}
@@ -273,21 +280,12 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
               selectedEffort={selectedEffort()}
               selectedServiceTier={selectedServiceTier()}
               commandItems={commandItems}
-              onSelectRuntime={(id) => {
-                setSelectedRuntimeId(id);
-                showToast(`Runtime selected: ${id}`);
-              }}
+              onSelectRuntime={(id) => { selectRuntime(id, true); }}
               onApplyModel={handleApplyModel}
-              onResumeSession={async (record) => {
-                setRoute("session");
-                await props.host.resumeStoredSession({ storedId: record.id });
-              }}
+              onResumeSession={async (record) => { setRoute("session"); await props.host.resumeStoredSession({ storedId: record.id }); }}
               onNewSession={async () => { await dispatchSlashCommand("/new", slashContext); }}
               onOpenLogin={() => { dialogs.open("login"); }}
-              onCopyText={(text, label) => {
-                clipboard.copy(text);
-                showToast(`Copied ${label} to clipboard`, 1500);
-              }}
+              onCopyText={(text, label) => { clipboard.copy(text); showToast(`Copied ${label} to clipboard`, 1500); }}
               onBack={dialogs.back}
               onClose={dialogs.close}
             />

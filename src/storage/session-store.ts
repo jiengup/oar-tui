@@ -21,6 +21,8 @@ export type ApprovalPolicy = "host" | "auto";
 
 export interface UserPreferences {
   readonly defaultRuntimeId?: string;
+  readonly defaultModel?: string;
+  readonly defaultEffort?: string;
   readonly approvalPolicy: ApprovalPolicy;
   readonly lastSessionId?: string;
 }
@@ -28,6 +30,30 @@ export interface UserPreferences {
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
   approvalPolicy: "host",
 };
+
+function resolveOptionalPref(nextVal: string | undefined, prevVal: string | undefined): string | undefined {
+  if (nextVal !== undefined) {
+    return nextVal.length > 0 ? nextVal : undefined;
+  }
+  return prevVal;
+}
+
+export function mergeUserPreferences(
+  current: UserPreferences,
+  patch: Partial<UserPreferences>,
+): UserPreferences {
+  const defaultRuntimeId = resolveOptionalPref(patch.defaultRuntimeId, current.defaultRuntimeId);
+  const defaultModel = resolveOptionalPref(patch.defaultModel, current.defaultModel);
+  const defaultEffort = resolveOptionalPref(patch.defaultEffort, current.defaultEffort);
+  const lastSessionId = resolveOptionalPref(patch.lastSessionId, current.lastSessionId);
+  return {
+    approvalPolicy: patch.approvalPolicy ?? current.approvalPolicy,
+    ...(defaultRuntimeId === undefined ? {} : { defaultRuntimeId }),
+    ...(defaultModel === undefined ? {} : { defaultModel }),
+    ...(defaultEffort === undefined ? {} : { defaultEffort }),
+    ...(lastSessionId === undefined ? {} : { lastSessionId }),
+  };
+}
 
 export interface SessionIndexStore {
   readonly stateDir: string;
@@ -142,10 +168,14 @@ function parsePreferences(raw: unknown): UserPreferences {
   }
   const approvalPolicy: ApprovalPolicy = raw.approvalPolicy === "auto" ? "auto" : "host";
   const defaultRuntimeId = readOptionalString(raw, "defaultRuntimeId");
+  const defaultModel = readOptionalString(raw, "defaultModel");
+  const defaultEffort = readOptionalString(raw, "defaultEffort");
   const lastSessionId = readOptionalString(raw, "lastSessionId");
   return {
     approvalPolicy,
     ...(defaultRuntimeId === undefined ? {} : { defaultRuntimeId }),
+    ...(defaultModel === undefined ? {} : { defaultModel }),
+    ...(defaultEffort === undefined ? {} : { defaultEffort }),
     ...(lastSessionId === undefined ? {} : { lastSessionId }),
   };
 }

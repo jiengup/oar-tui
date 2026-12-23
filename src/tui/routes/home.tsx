@@ -1,6 +1,7 @@
 import { For, Show, type JSX } from "solid-js";
-import type { HostSnapshot, RuntimeProbeSummary } from "../../host/index.js";
+import type { HostSnapshot } from "../../host/index.js";
 import type { StoredSessionRecord } from "../../storage/index.js";
+import { ComposerConfigBar } from "../components/dock/composer-config-bar.js";
 import {
   PromptTextarea,
   type PromptComposerHandle,
@@ -8,10 +9,18 @@ import {
 import type { SlashSuggestion } from "../slash-commands.js";
 import { useTheme } from "../theme.js";
 
+export interface HomeRuntimeItem {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface HomeRouteProps {
   readonly snapshot: HostSnapshot;
   readonly cwd: string;
+  readonly runtimes: readonly HomeRuntimeItem[];
   readonly selectedRuntimeId: string;
+  readonly selectedModel?: string | undefined;
+  readonly selectedEffort?: string | undefined;
   readonly focused: boolean;
   readonly toast?: string | null;
   readonly onSelectRuntime: (runtimeId: string) => void;
@@ -19,20 +28,6 @@ export interface HomeRouteProps {
   readonly onSubmitPrompt: (text: string) => void | Promise<void>;
   readonly onResumeSession: (record: StoredSessionRecord) => void | Promise<void>;
   readonly composerRef?: (handle: PromptComposerHandle) => void;
-}
-
-function runtimeStatusLabel(rt: RuntimeProbeSummary): string {
-  if (rt.installation.kind === "available") {
-    const version =
-      rt.installation.via === "executable" && rt.installation.version !== undefined
-        ? ` v${rt.installation.version}`
-        : "";
-    return `ready${version}`;
-  }
-  if (rt.installation.kind === "not_found") {
-    return "not installed";
-  }
-  return `unsupported (${rt.installation.reason})`;
 }
 
 export function HomeRoute(props: HomeRouteProps): JSX.Element {
@@ -69,38 +64,27 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
           paddingRight={1}
         >
           <text fg={palette().fg}>Runtimes</text>
-          <Show
-            when={props.snapshot.runtimes.length > 0}
-            fallback={<text fg={palette().muted}>Probing installed runtimes...</text>}
-          >
-            <For each={props.snapshot.runtimes}>
-              {(rt) => {
-                const isSelected = (): boolean => rt.id === props.selectedRuntimeId;
-                return (
-                  <box
-                    flexDirection="row"
-                    justifyContent="space-between"
-                    onMouseUp={() => {
-                      props.onSelectRuntime(rt.id);
-                    }}
-                  >
-                    <text fg={isSelected() ? palette().accent : palette().fg}>
-                      {`${isSelected() ? "●" : "○"} ${rt.name} (${rt.id})`}
-                    </text>
-                    <text
-                      fg={
-                        rt.installation.kind === "available"
-                          ? palette().success
-                          : palette().muted
-                      }
-                    >
-                      {runtimeStatusLabel(rt)}
-                    </text>
-                  </box>
-                );
-              }}
-            </For>
-          </Show>
+          <For each={props.runtimes}>
+            {(rt) => {
+              const isSelected = (): boolean => rt.id === props.selectedRuntimeId;
+              return (
+                <box
+                  flexDirection="row"
+                  justifyContent="space-between"
+                  onMouseUp={() => {
+                    props.onSelectRuntime(rt.id);
+                  }}
+                >
+                  <text fg={isSelected() ? palette().accent : palette().fg}>
+                    {`${isSelected() ? "●" : "○"} ${rt.name} (${rt.id})`}
+                  </text>
+                  <Show when={isSelected()}>
+                    <text fg={palette().accent}>selected</text>
+                  </Show>
+                </box>
+              );
+            }}
+          </For>
         </box>
 
         <Show when={recentSessions().length > 0}>
@@ -147,13 +131,20 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
         </Show>
       </box>
 
-      <PromptTextarea
-        placeholder={`Start a session with ${props.selectedRuntimeId}... (Enter to send)`}
-        focused={props.focused}
-        suggestions={props.suggestions}
-        onSubmit={props.onSubmitPrompt}
-        {...(props.composerRef === undefined ? {} : { handleRef: props.composerRef })}
-      />
+      <box flexDirection="column" flexShrink={0}>
+        <ComposerConfigBar
+          runtimeId={props.selectedRuntimeId}
+          model={props.selectedModel}
+          effort={props.selectedEffort}
+        />
+        <PromptTextarea
+          placeholder={`Start a session with ${props.selectedRuntimeId}... (Enter to send)`}
+          focused={props.focused}
+          suggestions={props.suggestions}
+          onSubmit={props.onSubmitPrompt}
+          {...(props.composerRef === undefined ? {} : { handleRef: props.composerRef })}
+        />
+      </box>
     </box>
   );
 }
