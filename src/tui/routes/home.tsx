@@ -1,5 +1,5 @@
 import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
-import { useKeyboard, usePaste, useTerminalDimensions } from "@opentui/solid";
+import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 import type { HostSnapshot } from "../../host/index.js";
 import type { StoredSessionRecord } from "../../storage/index.js";
@@ -10,11 +10,9 @@ import {
 } from "../components/dock/prompt-textarea.js";
 import type { SlashSuggestion } from "../slash-commands.js";
 import { useTheme } from "../theme.js";
+import { HomeRuntimeShortcuts, runtimeShortcuts, type HomeRuntimeItem } from "./home-runtime-shortcuts.js";
 
-export interface HomeRuntimeItem {
-  readonly id: string;
-  readonly name: string;
-}
+export type { HomeRuntimeItem } from "./home-runtime-shortcuts.js";
 
 export interface HomeRouteProps {
   readonly snapshot: HostSnapshot;
@@ -36,6 +34,7 @@ export interface HomeRouteProps {
 
 const HOME_CONTENT_MAX_WIDTH = 96;
 const HOME_RECENT_SESSION_LIMIT = 5;
+type HomeFocus = "prompt" | "more" | { readonly sessionId: string };
 /** Below this terminal height the logo and spacing collapse so the composer stays on screen. */
 const HOME_FULL_HEADER_MIN_HEIGHT = 24;
 
@@ -78,12 +77,21 @@ function SectionTitle(props: { readonly children: JSX.Element }): JSX.Element {
 export function HomeRoute(props: HomeRouteProps): JSX.Element {
   const { palette } = useTheme();
   const recentSessions = createMemo(() => props.snapshot.sessions.slice(0, HOME_RECENT_SESSION_LIMIT));
-  const [selectedSession, setSelectedSession] = createSignal<string>();
-  const selectedIndex = createMemo(() => recentSessions().findIndex((record) => record.id === selectedSession()));
+  const shortcuts = createMemo(() => runtimeShortcuts(props.runtimes, props.selectedRuntimeId));
+  const [focus, setFocus] = createSignal<HomeFocus>("prompt");
+  const selectedIndex = createMemo(() => {
+    const target = focus();
+    return typeof target === "string" ? -1 : recentSessions().findIndex((record) => record.id === target.sessionId);
+  });
+  const promptFocused = (): boolean => props.focused && focus() === "prompt";
   const size = useTerminalDimensions();
   let list: ScrollBoxRenderable | null = null;
-  let composer: PromptComposerHandle | null = null;
-  let typeNext = false;
+
+  createEffect(() => {
+    if (!props.focused || (typeof focus() === "object" && selectedIndex() === -1)) {
+      setFocus("prompt");
+    }
+  });
 
   createEffect(on([size, selectedIndex], () => {
     const index = selectedIndex();
@@ -95,55 +103,70 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
     });
   }));
 
-  const clearSelection = (): void => {
-    typeNext = false;
-    setSelectedSession(undefined);
-  };
-  usePaste(clearSelection);
-  useKeyboard((key) => {
-    const modified = key.ctrl || key.meta || key.super === true || key.shift;
-    const moving = key.sequence === "j" || key.sequence === "k";
-    const enter = key.name === "return" || key.name === "enter" || key.name === "kpenter";
-    if (!props.focused || key.defaultPrevented || modified || typeNext ||
-      (!moving && !enter && key.name !== "escape") ||
-      list === null || list.height === 0 || composer?.getDraft() !== "") {
-      clearSelection();
-      return;
-    }
-    const sessions = recentSessions();
-    const index = selectedIndex();
-    if (moving) {
-      const next = key.sequence === "j"
-        ? sessions[index + 1] ?? sessions[0]
-        : sessions[index - 1] ?? sessions.at(-1);
-      if (next !== undefined) {
-        key.preventDefault();
-        setSelectedSession(next.id);
-      }
-      return;
-    }
-    setSelectedSession(undefined);
-    typeNext = key.name === "escape";
-    const target = sessions[index];
-    if (enter && target !== undefined) {
-      key.preventDefault();
-      if (key.repeated !== true) { void props.onResumeSession(target); }
-    }
-  });
-
-  const selectedRuntimeName = (): string =>
-    props.runtimes.find((rt) => rt.id === props.selectedRuntimeId)?.name ?? props.selectedRuntimeId;
   const cycleRuntime = (): void => {
-    const index = props.runtimes.findIndex((rt) => rt.id === props.selectedRuntimeId);
-    const next = props.runtimes[index + 1] ?? props.runtimes[0];
-    if (next !== undefined && next.id !== props.selectedRuntimeId) {
+    const index = shortcuts().findIndex((rt) => rt.id === props.selectedRuntimeId);
+    const next = shortcuts()[index + 1];
+    if (next === undefined) {
+      setFocus("more");
+    } else {
       props.onSelectRuntime(next.id);
     }
   };
+  const openRuntimes = (): void => {
+    void props.onSubmitPrompt("/runtime");
+  };
+  useKeyboard((key) => {
+    const target = focus();
+    if (!props.focused || target === "prompt" || key.defaultPrevented ||
+      key.ctrl || key.meta || key.super === true || key.shift) {
+      return;
+    }
+    const sessions = recentSessions();
+    if (key.name === "escape") {
+      key.preventDefault();
+      setFocus("prompt");
+      return;
+    }
+    if (key.name === "tab") {
+      key.preventDefault();
+      if (target === "more" && sessions[0] !== undefined && list !== null && list.height > 0) {
+        setFocus({ sessionId: sessions[0].id });
+      } else {
+        setFocus("prompt");
+        const first = shortcuts()[0];
+        if (first !== undefined && first.id !== props.selectedRuntimeId) {
+          props.onSelectRuntime(first.id);
+        }
+      }
+      return;
+    }
+    const index = selectedIndex();
+    if (target !== "more" && (key.sequence === "j" || key.sequence === "k")) {
+      key.preventDefault();
+      const next = key.sequence === "j"
+        ? sessions[index + 1] ?? sessions[0]
+        : sessions[index - 1] ?? sessions.at(-1);
+      if (next !== undefined) { setFocus({ sessionId: next.id }); }
+      return;
+    }
+    if (key.name === "return" || key.name === "enter" || key.name === "kpenter") {
+      key.preventDefault();
+      if (key.repeated === true) { return; }
+      const record = sessions[index];
+      if (target === "more") { openRuntimes(); }
+      else if (record !== undefined) { void props.onResumeSession(record); }
+    }
+  });
+
   const runtimeNameOf = (runtimeId: string): string =>
     props.runtimes.find((rt) => rt.id === runtimeId)?.name ?? runtimeId;
+  const selectedRuntimeName = (): string => runtimeNameOf(props.selectedRuntimeId);
   const nowMs = (): number => (props.now === undefined ? Date.now() : props.now());
   const roomy = (): boolean => size().height >= HOME_FULL_HEADER_MIN_HEIGHT;
+  const sessionHint = (): string => {
+    if (selectedIndex() < 0) { return "Tab focus · j/k select"; }
+    return size().width < 54 ? "j/k · Enter open · Esc type" : "j/k select · Enter open · Esc type";
+  };
 
   return (
     <box
@@ -156,7 +179,7 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
       paddingTop={1}
       paddingLeft={2}
       paddingRight={2}
-      onMouseDown={clearSelection}
+      onMouseDown={() => { setFocus("prompt"); }}
     >
       <box
         flexDirection="column"
@@ -189,35 +212,14 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
             <SectionTitle>Start building with</SectionTitle>
             <text fg={palette().accent} attributes={TextAttributes.BOLD}>{selectedRuntimeName()}</text>
           </box>
-          <box flexDirection="row" gap={3} paddingTop={roomy() ? 1 : 0} paddingBottom={roomy() ? 1 : 0}>
-            <For each={props.runtimes}>
-              {(rt) => {
-                const isSelected = (): boolean => rt.id === props.selectedRuntimeId;
-                return (
-                  <box
-                    flexDirection="row"
-                    gap={1}
-                    onMouseUp={() => {
-                      props.onSelectRuntime(rt.id);
-                    }}
-                  >
-                    <text fg={isSelected() ? palette().accent : palette().muted}>
-                      {isSelected() ? "●" : "○"}
-                    </text>
-                    <text
-                      fg={isSelected() ? palette().fg : palette().muted}
-                      attributes={isSelected() ? TextAttributes.BOLD : TextAttributes.NONE}
-                    >
-                      {rt.name}
-                    </text>
-                  </box>
-                );
-              }}
-            </For>
-            <Show when={props.runtimes.length > 1}>
-              <text fg={palette().muted} flexShrink={0}>Tab switch</text>
-            </Show>
-          </box>
+          <HomeRuntimeShortcuts
+            items={shortcuts()}
+            selectedId={props.selectedRuntimeId}
+            moreFocused={focus() === "more"}
+            roomy={roomy()}
+            onSelect={props.onSelectRuntime}
+            onMore={openRuntimes}
+          />
           <ComposerConfigBar
             runtimeId={props.selectedRuntimeId}
             model={props.selectedModel}
@@ -225,14 +227,12 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
           />
           <PromptTextarea
             placeholder={`Ask ${selectedRuntimeName()} anything... (Enter to send, / for commands)`}
-            focused={props.focused}
+            focused={promptFocused()}
+            disabled={!promptFocused()}
             suggestions={props.suggestions}
             onTab={cycleRuntime}
             onSubmit={props.onSubmitPrompt}
-            handleRef={(handle) => {
-              composer = handle;
-              props.composerRef?.(handle);
-            }}
+            handleRef={(handle) => { props.composerRef?.(handle); }}
           />
         </box>
 
@@ -256,18 +256,18 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
         <Show when={recentSessions().length > 0}>
           <box flexDirection="column" flexGrow={1} minHeight={0} gap={roomy() ? 1 : 0}>
             <box flexDirection="row" gap={2} flexShrink={0}>
-              <SectionTitle>Your Sessions</SectionTitle>
+              <SectionTitle>My Sessions</SectionTitle>
               <text fg={palette().muted} height={1} truncate={true}>
-                {size().width < 54 ? "j/k · Enter open · Esc type" : "j/k select · Enter open · Esc type"}
+                {sessionHint()}
               </text>
             </box>
             <scrollbox ref={(el) => { list = el; }} flexGrow={1} minHeight={0} focusable={false}>
               <For each={recentSessions()}>
-                {(record) => (
+                {(record, index) => (
                   <box
                     height={1}
                     flexShrink={0}
-                    backgroundColor={selectedSession() === record.id ? palette().selectionBg : palette().bg}
+                    backgroundColor={selectedIndex() === index() ? palette().selectionBg : palette().bg}
                     flexDirection="row"
                     justifyContent="space-between"
                     gap={2}
@@ -276,7 +276,7 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
                     }}
                   >
                     <box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
-                      <text fg={palette().accent}>{selectedSession() === record.id ? "▸" : " "}</text>
+                      <text fg={palette().accent}>{selectedIndex() === index() ? "▸" : " "}</text>
                       <text fg={palette().fg} wrapMode="none" truncate={true}>{record.title}</text>
                     </box>
                     <box flexDirection="row" gap={1} flexShrink={0}>

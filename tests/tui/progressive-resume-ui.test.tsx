@@ -187,12 +187,12 @@ describe("OarTuiApp progressive resume rendering", () => {
       setup.mockInput.pressEnter();
       await delay(30);
       await setup.renderOnce();
-      expect(setup.captureCharFrame()).toContain("Your Sessions");
+      expect(setup.captureCharFrame()).toContain("My Sessions");
 
       host.updatePreferences({ defaultRuntimeId: "demo-rt" });
       await delay(20);
       await setup.renderOnce();
-      expect(setup.captureCharFrame()).toContain("Your Sessions");
+      expect(setup.captureCharFrame()).toContain("My Sessions");
       expect(setup.captureCharFrame()).not.toContain("Reply for Alpha prompt");
 
       // Gate teardown of Session A, then open Session B from /sessions.

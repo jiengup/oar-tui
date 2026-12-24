@@ -41,7 +41,7 @@ describe("formatSessionAge", () => {
 });
 
 describe("HomeRoute layout", () => {
-  test("j/k selects visible sessions, wraps and resumes only the highlighted session", async () => {
+  test("j/k types in the prompt and navigates only after Tab moves past More to My Sessions", async () => {
     const stateDir = makeTempDir();
     const store = createSessionIndexStore(stateDir);
     for (const day of [1, 2, 3, 4, 5, 6]) {
@@ -65,9 +65,20 @@ describe("HomeRoute layout", () => {
         await ui.renderOnce();
         return ui.captureCharFrame();
       };
-      expect(await frame()).toMatch(/Your Sessions +j\/k select/u);
-      keys.pressKey("j");
+      await frame();
+      await keys.typeText("jk");
+      expect(await frame()).toContain("│ jk");
+      keys.pressArrow("left");
+      keys.pressTab();
+      expect(await frame()).toContain("▸ More");
+      keys.pressTab();
       expect(await frame()).toContain("▸ Session 6");
+      expect(ui.renderer.currentFocusedEditor).toBeNull();
+      expect(ui.renderer.getCursorState().visible).toBe(false);
+      keys.pressKey("x");
+      await keys.pasteBracketedText("pasted");
+      keys.pressKey("c", { ctrl: true });
+      expect(await frame()).toContain("│ jk");
       keys.pressKey("j");
       expect(await frame()).toContain("▸ Session 5");
       keys.pressKey("k");
@@ -83,9 +94,16 @@ describe("HomeRoute layout", () => {
       keys.pressEscape();
       await delay(40);
       expect(await frame()).not.toContain("▸ Session");
-      await keys.typeText("jk draft");
-      expect(await frame()).toContain("│ jk draft");
-      keys.pressKey("c", { ctrl: true });
+      expect(ui.renderer.getCursorState().visible).toBe(true);
+      keys.pressKey("x");
+      expect(await frame()).toContain("│ jxk");
+      keys.pressTab();
+      keys.pressTab();
+      keys.pressTab();
+      expect(await frame()).not.toContain("▸ Session");
+      expect(ui.renderer.currentFocusedEditor?.plainText).toBe("jxk");
+      keys.pressTab();
+      keys.pressTab();
       keys.pressKey("k");
       expect(await frame()).toContain("▸ Session 2");
       keys.pressEnter();
@@ -139,6 +157,10 @@ describe("HomeRoute layout", () => {
         expect(host.store.readPreferences().defaultRuntimeId).toBe(expected);
       };
       await switchToNext("gamma");
+      keys.pressTab();
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("▸ More");
+      expect(host.store.readPreferences().defaultRuntimeId).toBe("gamma");
       await switchToNext("alpha");
       expect(host.getSnapshot().activeRecord).toBeNull();
       keys.pressKey("x");
@@ -154,7 +176,52 @@ describe("HomeRoute layout", () => {
     }
   });
 
-  test("groups the composer under 'Start building with' and lists 'Your Sessions' below it", async () => {
+  test("shows four runtime shortcuts plus More and opens the full runtime picker without submitting", async () => {
+    const stateDir = makeTempDir();
+    const runtimes = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"].map((id) =>
+      scriptedRuntime({ id, turn: () => {} }));
+    const host = createHostController({ catalog: createRuntimeCatalog(runtimes), stateDir });
+    const ui = await testRender(
+      () => <OarTuiApp host={host} cwd={stateDir} initialThemeMode="dark" initialRuntimeId="delta"
+        enableNativeClipboard={false} installSignalHandlers={false} />,
+      { width: 96, height: 30 },
+    );
+    try {
+      await ui.renderOnce();
+      const keys = ui.mockInput;
+      await keys.typeText("keep draft");
+      await ui.renderOnce();
+      const home = ui.captureCharFrame();
+      expect(home).toMatch(/○ alpha +○ beta +○ gamma +● delta +○ More/u);
+      expect(home).not.toContain("epsilon");
+      keys.pressTab();
+      keys.pressEnter();
+      await vi.waitFor(() => { expect(host.getSnapshot().runtimes).toHaveLength(6); });
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("Runtimes & Login");
+      expect(ui.captureCharFrame()).toContain("epsilon [epsilon]");
+      keys.pressKey("j");
+      keys.pressEnter();
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toMatch(/○ alpha +○ beta +○ gamma +● epsilon +○ More/u);
+      expect(ui.renderer.currentFocusedEditor?.plainText).toBe("keep draft");
+      expect(host.getSnapshot().activeRecord).toBeNull();
+      ui.resize(48, 16);
+      await ui.renderOnce();
+      const lines = ui.captureCharFrame().split("\n");
+      const row = lines.findIndex((line) => line.includes("○ More"));
+      const line = lines[row] ?? "";
+      expect(line).toContain("Tab switch");
+      await ui.mockMouse.click(line.indexOf("More"), row, 0, { delayMs: 0 });
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("Runtimes & Login");
+    } finally {
+      await ui.dispose();
+      await host.dispose("test_end");
+    }
+  });
+
+  test("groups the composer under 'Start building with' and lists 'My Sessions' below it", async () => {
     const stateDir = makeTempDir();
     const alpha = scriptedRuntime({ id: "alpha", turn: (t) => { t.say("ok"); } });
     const beta = scriptedRuntime({ id: "beta", turn: (t) => { t.say("ok"); } });
@@ -167,16 +234,8 @@ describe("HomeRoute layout", () => {
 
     const host = createHostController({ catalog: createRuntimeCatalog([alpha, beta]), stateDir });
     const ui = await testRender(
-      () => (
-        <OarTuiApp
-          host={host}
-          cwd={stateDir}
-          initialRuntimeId="beta"
-          initialThemeMode="dark"
-          enableNativeClipboard={false}
-          installSignalHandlers={false}
-        />
-      ),
+      () => <OarTuiApp host={host} cwd={stateDir} initialRuntimeId="beta" initialThemeMode="dark"
+        enableNativeClipboard={false} installSignalHandlers={false} />,
       { width: 100, height: 34 },
     );
 
@@ -189,25 +248,38 @@ describe("HomeRoute layout", () => {
       expect(frame).toContain("Start building with beta");
       expect(frame).toContain("● beta");
       expect(frame).toContain("○ alpha");
-      expect(frame).toContain("Your Sessions");
+      expect(frame).toContain("My Sessions");
       expect(frame).toContain("Seeded session prompt");
       expect(frame).not.toContain("Recent Sessions");
       expect(frame).not.toContain("click to resume");
 
       const runtimesAt = frame.indexOf("Start building with");
       const composerAt = frame.indexOf("Ask beta anything");
-      const sessionsAt = frame.indexOf("Your Sessions");
+      const sessionsAt = frame.indexOf("My Sessions");
       expect(runtimesAt).toBeGreaterThanOrEqual(0);
       expect(composerAt).toBeGreaterThan(runtimesAt);
       expect(sessionsAt).toBeGreaterThan(composerAt);
-      expect(frame).toMatch(/○ alpha +● beta +Tab switch/u);
-      expect(frame).toMatch(/Your Sessions +j\/k select · Enter open · Esc type/u);
+      expect(frame).toMatch(/○ alpha +● beta +○ More +Tab switch/u);
+      expect(frame).toMatch(/My Sessions +Tab focus · j\/k select/u);
       await ui.mockInput.typeText("check jk");
       await ui.renderOnce();
       expect(ui.captureCharFrame()).toContain("│ check jk");
       expect(ui.captureCharFrame()).toContain("Tab switch");
       ui.mockInput.pressKey("c", { ctrl: true });
 
+      ui.mockInput.pressTab();
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("▸ More");
+      ui.mockInput.pressTab();
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("▸ Seeded session prompt");
+      const promptRow = ui.captureCharFrame().split("\n").findIndex((line) => line.includes("Ask beta anything"));
+      await ui.mockMouse.click(6, promptRow, 0, { delayMs: 0 });
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).not.toContain("▸ Seeded session prompt");
+      expect(ui.renderer.getCursorState().visible).toBe(true);
+      ui.mockInput.pressTab();
+      ui.mockInput.pressTab();
       ui.mockInput.pressTab();
       await ui.renderOnce();
       expect(ui.captureCharFrame()).toContain("Ask alpha anything");
