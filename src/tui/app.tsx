@@ -1,5 +1,5 @@
 import { useRenderer, useSelectionHandler } from "@opentui/solid";
-import { batch, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import type { HostController, HostSnapshot } from "../host/index.js";
 import { createTranscriptStore, projectTranscript, reconcileTranscriptStore } from "../projection/index.js";
 import { ActiveDialogOverlay, type ActiveDialog, type ModelSelectionResult } from "./components/dialogs/index.js";
@@ -26,10 +26,7 @@ export interface OarTuiAppProps {
   readonly renderTranscript?: (slot: TranscriptSlotProps) => JSX.Element;
 }
 
-export interface AppShellProps {
-  readonly title: string;
-  readonly runtimeIds: readonly string[];
-}
+export interface AppShellProps { readonly title: string; readonly runtimeIds: readonly string[]; }
 
 export function AppShell(props: AppShellProps): JSX.Element {
   return (
@@ -157,6 +154,9 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     if (detected === "light" || detected === "dark") { setThemeMode(detected); }
   };
   onMount(() => { void Promise.all([runResume(), runTheme()]); });
+  createEffect(() => {
+    if (route() === "home") { onCleanup(props.host.watchSessionStatuses()); }
+  });
   onCleanup(() => {
     unsubscribeHost(); interruptLatch.dispose(); clipboard.dispose(); uninstallSignals?.();
     if (toastTimer !== null) { clearTimeout(toastTimer); }

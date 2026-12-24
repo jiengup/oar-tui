@@ -2,11 +2,8 @@ import type { AuthStatus, ListModelsResult, LoginOptions, LoginResult, Session }
 import type { AvailableInstallation, Runtime } from "@botiverse/oar/capabilities";
 import { initialSessionView, initialTaskState, type SessionView, type TaskMap } from "@botiverse/oar/observe";
 import {
-  createSessionCache,
-  createSessionIndexStore,
-  mergeUserPreferences,
-  type ApprovalPolicy,
-  type StoredSessionRecord,
+  createSessionCache, createSessionIndexStore, createSessionStatusStore, isSameSessionStatusMap,
+  mergeUserPreferences, type ApprovalPolicy, type SessionStatusMap, type StoredSessionRecord,
   type UserPreferences,
 } from "../storage/index.js";
 import { describeEffectiveCapabilities } from "./capabilities.js";
@@ -14,25 +11,14 @@ import { createDefaultRuntimeCatalog } from "./catalog.js";
 import { createLoginFlowController } from "./login-flow.js";
 import { createSessionActions } from "./session-actions.js";
 import {
-  attachLiveSession,
-  connectResumedSession,
-  createInstallationCache,
-  loadSessionHistory,
-  openFreshSession,
-  probeRuntimeSummary,
+  attachLiveSession, connectResumedSession, createInstallationCache, loadSessionHistory,
+  openFreshSession, persistSessionStatus, probeRuntimeSummary, startSessionStatusWatch,
   type LiveSessionAttachment,
 } from "./session-bridge.js";
 import {
-  SerialQueue,
-  classifyOpenError,
-  type HostController,
-  type HostControllerOptions,
-  type HostError,
-  type HostListener,
-  type HostSnapshot,
-  type OpenNewSessionInput,
-  type ResumeSessionInput,
-  type RuntimeProbeSummary,
+  SerialQueue, classifyOpenError, type HostController, type HostControllerOptions,
+  type HostError, type HostListener, type HostSnapshot, type OpenNewSessionInput,
+  type ResumeSessionInput, type RuntimeProbeSummary,
 } from "./types.js";
 
 const DEFAULT_STALL_AFTER_MS = 20_000;
@@ -40,6 +26,7 @@ const DEFAULT_STALL_AFTER_MS = 20_000;
 export function createHostController(options: HostControllerOptions = {}): HostController {
   const catalog = options.catalog ?? createDefaultRuntimeCatalog();
   const store = options.store ?? createSessionIndexStore(options.stateDir);
+  const statusStore = options.statusStore ?? createSessionStatusStore({ stateDir: store.stateDir });
   const cache = options.cache ?? createSessionCache({ stateDir: store.stateDir });
   const stallAfterMs = options.stallAfterMs ?? DEFAULT_STALL_AFTER_MS;
   const recorderName = options.recorderName ?? "oar-tui";
@@ -47,43 +34,29 @@ export function createHostController(options: HostControllerOptions = {}): HostC
   const serial = new SerialQueue();
 
   const listeners = new Set<HostListener>();
+  const statusWatchStoppers = new Set<() => void>();
   const installationCache = createInstallationCache();
   let activeAttachment: LiveSessionAttachment | null = null;
 
   let snapshot: HostSnapshot = {
-    mode: "idle",
-    runtimeId: null,
-    activeRecord: null,
-    view: initialSessionView(),
-    tasks: initialTaskState().tasks,
-    capabilities: null,
-    stall: null,
-    error: null,
-    preferences: store.readPreferences(),
-    sessions: store.listSessions(),
-    runtimes: [],
-    loginFlow: loginFlow.getState(),
+    mode: "idle", runtimeId: null, activeRecord: null,
+    view: initialSessionView(), tasks: initialTaskState().tasks,
+    capabilities: null, stall: null, error: null,
+    preferences: store.readPreferences(), sessions: store.listSessions(),
+    sessionStatuses: statusStore.listStatuses(), runtimes: [], loginFlow: loginFlow.getState(),
   };
 
   const emit = (patch: Partial<HostSnapshot>): void => {
     snapshot = { ...snapshot, ...patch };
-    for (const listener of listeners) {
-      listener(snapshot);
-    }
+    for (const listener of listeners) { listener(snapshot); }
   };
 
-  loginFlow.subscribe((loginState) => {
-    emit({ loginFlow: loginState });
-  });
+  loginFlow.subscribe((loginState) => { emit({ loginFlow: loginState }); });
 
   const requireRuntime = (runtimeId: string): Runtime => {
     const runtime = catalog.get(runtimeId);
     if (runtime === undefined) {
-      const error: HostError = {
-        kind: "runtime_not_found",
-        message: `Unknown runtime: ${runtimeId}`,
-        runtimeId,
-      };
+      const error: HostError = { kind: "runtime_not_found", message: `Unknown runtime: ${runtimeId}`, runtimeId };
       emit({ error });
       throw new Error(error.message);
     }
@@ -113,32 +86,30 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     const attachment = attachLiveSession({
       runtime, session, record, baseView, baseTasks, openIndex,
       store, recorderName, stallAfterMs,
-      onUpdate(update): void { emit({ view: update.view, tasks: update.tasks, stall: null }); },
+      onUpdate(update): void {
+        const nextStatuses = persistSessionStatus(statusStore, snapshot.sessionStatuses, record.id, update.statusView, false);
+        emit({ view: update.view, tasks: update.tasks, stall: null, ...(nextStatuses === undefined ? {} : { sessionStatuses: nextStatuses }) });
+      },
       onStall(info): void { emit({ stall: info }); },
       onVoyageFinalized(finalized): void {
         cache.set(finalized.record.id, finalized.record.voyageFiles, { view: finalized.view, tasks: finalized.tasks });
+        const nextStatuses = persistSessionStatus(statusStore, snapshot.sessionStatuses, finalized.record.id, finalized.statusView, true);
+        if (nextStatuses !== undefined) { emit({ sessionStatuses: nextStatuses }); }
       },
     });
     activeAttachment = attachment;
-
+    const current = attachment.getCurrentState();
     const nextPrefs: UserPreferences = {
-      ...snapshot.preferences,
-      defaultRuntimeId: runtime.id,
-      lastSessionId: attachment.updatedRecord.id,
+      ...snapshot.preferences, defaultRuntimeId: runtime.id, lastSessionId: attachment.updatedRecord.id,
     };
     store.writePreferences(nextPrefs);
-
+    const nextStatuses = persistSessionStatus(statusStore, snapshot.sessionStatuses, attachment.updatedRecord.id, current.statusView, false);
     emit({
-      mode: "live",
-      runtimeId: runtime.id,
-      activeRecord: attachment.updatedRecord,
-      view: baseView,
-      tasks: baseTasks,
+      mode: "live", runtimeId: runtime.id, activeRecord: attachment.updatedRecord,
+      view: current.view, tasks: current.tasks,
       capabilities: describeEffectiveCapabilities(runtime, installation, session),
-      stall: null,
-      error: null,
-      preferences: nextPrefs,
-      sessions: store.listSessions(),
+      stall: null, error: null, preferences: nextPrefs, sessions: store.listSessions(),
+      ...(nextStatuses === undefined ? {} : { sessionStatuses: nextStatuses }),
     });
     return attachment.updatedRecord;
   };
@@ -154,6 +125,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
   return {
     catalog,
     store,
+    statusStore,
     cache,
     loginFlow,
     ...actions,
@@ -290,8 +262,26 @@ export function createHostController(options: HostControllerOptions = {}): HostC
       store.writePreferences(next);
       emit({ preferences: next });
     },
+    refreshSessionStatuses: (): SessionStatusMap => {
+      const next = statusStore.listStatuses();
+      if (!isSameSessionStatusMap(snapshot.sessionStatuses, next)) { emit({ sessionStatuses: next }); }
+      return snapshot.sessionStatuses;
+    },
+    watchSessionStatuses: (watchOptions?: { readonly livenessIntervalMs?: number }): (() => void) => {
+      const stop = startSessionStatusWatch(statusStore, () => {
+        const next = statusStore.listStatuses();
+        if (!isSameSessionStatusMap(snapshot.sessionStatuses, next)) { emit({ sessionStatuses: next }); }
+      }, watchOptions?.livenessIntervalMs);
+      const cleanup = (): void => { statusWatchStoppers.delete(cleanup); stop(); };
+      statusWatchStoppers.add(cleanup);
+      return cleanup;
+    },
     dispose: async (reason = "host_dispose"): Promise<void> => {
-      await serial.run(async () => { loginFlow.cancel(); await teardownActive(reason); emit({ mode: "idle", capabilities: null, stall: null }); });
+      await serial.run(async () => {
+        for (const stop of statusWatchStoppers) { stop(); }
+        loginFlow.cancel(); await teardownActive(reason); statusStore.clearOwnedActiveStatuses(process.pid);
+        emit({ mode: "idle", capabilities: null, stall: null, sessionStatuses: statusStore.listStatuses() });
+      });
     },
   };
 }

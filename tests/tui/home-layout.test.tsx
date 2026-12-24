@@ -250,6 +250,7 @@ describe("HomeRoute layout", () => {
       expect(frame).toContain("○ alpha");
       expect(frame).toContain("My Sessions");
       expect(frame).toContain("Seeded session prompt");
+      expect(frame).toContain("○ Idle");
       expect(frame).not.toContain("Recent Sessions");
       expect(frame).not.toContain("click to resume");
 

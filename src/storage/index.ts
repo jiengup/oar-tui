@@ -24,5 +24,20 @@ export type {
   SessionCacheStore,
   VoyageFileFingerprint,
 } from "./session-cache.js";
+export {
+  SESSION_STATUS_KINDS,
+  createSessionStatusStore,
+  isActiveStatusKind,
+  isProcessAlive,
+  isSameSessionStatus,
+  isSameSessionStatusMap,
+} from "./session-status-store.js";
+export type {
+  SessionStatusKind,
+  SessionStatusMap,
+  SessionStatusStore,
+  SessionStatusStoreOptions,
+  SessionStatusSummary,
+} from "./session-status-store.js";
 export { VOYAGE_FORMAT, openVoyageRecorder, replayVoyages, voyageFilePath } from "./voyage-store.js";
 export type { ReplayedVoyage } from "./voyage-store.js";
