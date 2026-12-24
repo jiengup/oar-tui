@@ -36,7 +36,7 @@ export interface HomeRouteProps {
 
 const HOME_CONTENT_MAX_WIDTH = 96;
 const HOME_RECENT_SESSION_LIMIT = 5;
-/** Below this terminal height the block-letter logo and spacing collapse so the composer stays on screen. */
+/** Below this terminal height the logo and spacing collapse so the composer stays on screen. */
 const HOME_FULL_HEADER_MIN_HEIGHT = 24;
 
 /**
@@ -107,20 +107,22 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
         minHeight={0}
         gap={1}
       >
-        <box flexDirection="column" flexShrink={0}>
+        <box flexDirection="row" flexShrink={0} gap={2}>
           <Show when={roomy()}>
-            <ascii_font text="oar" font="block" color={[palette().accent, palette().subagentBorder]} />
+            <ascii_font text="oar" font="tiny" color={palette().accent} />
           </Show>
-          <box flexDirection="row" gap={1}>
-            <text fg={palette().fg} attributes={TextAttributes.BOLD}>oar-tui</text>
-            <text fg={palette().muted}>·</text>
-            <text fg={palette().muted}>Open Agent Runtime</text>
+          <box flexDirection="column" flexShrink={1} minWidth={0}>
+            <box flexDirection="row" gap={1}>
+              <text fg={palette().fg} attributes={TextAttributes.BOLD}>oar-tui</text>
+              <text fg={palette().muted}>·</text>
+              <text fg={palette().muted}>Open Agent Runtime</text>
+            </box>
+            <Show when={roomy()}>
+              <text fg={palette().muted} attributes={TextAttributes.DIM} wrapMode="none" truncate={true}>
+                {props.cwd}
+              </text>
+            </Show>
           </box>
-          <Show when={roomy()}>
-            <text fg={palette().muted} attributes={TextAttributes.DIM} wrapMode="none" truncate={true}>
-              {props.cwd}
-            </text>
-          </Show>
         </box>
 
         <box flexDirection="column" flexShrink={0}>
