@@ -4,7 +4,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { testRender } from "@opentui/solid";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { createHostController, createRuntimeCatalog } from "../../src/host/index.js";
 import { OarTuiApp } from "../../src/tui/app.js";
 import { formatSessionAge } from "../../src/tui/routes/home.js";
@@ -41,6 +41,60 @@ describe("formatSessionAge", () => {
 });
 
 describe("HomeRoute layout", () => {
+  test("Tab cycles runtimes in display order and sends the intact draft with the selected runtime", async () => {
+    const stateDir = makeTempDir();
+    const inputs: string[] = [];
+    const runtimes = ["alpha", "beta", "gamma"].map((id) => scriptedRuntime({
+      id,
+      turn: (turn) => { inputs.push(`${id}:${turn.input}`); turn.say("ok"); },
+    }));
+    const host = createHostController({ catalog: createRuntimeCatalog(runtimes), stateDir });
+    const ui = await testRender(
+      () => <OarTuiApp host={host} cwd={stateDir} initialThemeMode="dark" initialRuntimeId="beta"
+        initialModel="beta-max" initialEffort="high" enableNativeClipboard={false} installSignalHandlers={false} />,
+      { width: 96, height: 24 },
+    );
+    try {
+      await ui.renderOnce();
+      const keys = ui.mockInput;
+      keys.pressTab({ shift: true });
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("Model beta-max");
+      await keys.typeText("/mo");
+      keys.pressTab();
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("│ /model");
+      expect(ui.captureCharFrame()).toContain("Start building with beta");
+      keys.pressKey("c", { ctrl: true });
+      await keys.typeText("draft");
+      keys.pressArrow("left");
+      const switchToNext = async (expected: string): Promise<void> => {
+        keys.pressTab();
+        await ui.renderOnce();
+        const frame = ui.captureCharFrame();
+        expect(frame).toContain(`Start building with ${expected}`);
+        expect(frame).toContain(`● ${expected}`);
+        expect(frame).toContain(`Runtime ${expected}`);
+        expect(frame).toContain("Model default");
+        expect(frame).toContain("Effort default");
+        expect(host.store.readPreferences().defaultRuntimeId).toBe(expected);
+      };
+      await switchToNext("gamma");
+      await switchToNext("alpha");
+      expect(host.getSnapshot().activeRecord).toBeNull();
+      keys.pressKey("x");
+      keys.pressEnter();
+      await vi.waitFor(() => { expect(inputs).toEqual(["alpha:drafxt"]); });
+      await ui.renderOnce();
+      keys.pressTab();
+      await ui.renderOnce();
+      expect(host.store.readPreferences().defaultRuntimeId).toBe("alpha");
+    } finally {
+      await ui.dispose();
+      await host.dispose("test_end");
+    }
+  });
+
   test("groups the composer under 'Start building with' and lists 'Your Sessions' below it", async () => {
     const stateDir = makeTempDir();
     const alpha = scriptedRuntime({ id: "alpha", turn: (t) => { t.say("ok"); } });
@@ -87,6 +141,17 @@ describe("HomeRoute layout", () => {
       expect(runtimesAt).toBeGreaterThanOrEqual(0);
       expect(composerAt).toBeGreaterThan(runtimesAt);
       expect(sessionsAt).toBeGreaterThan(composerAt);
+      expect(frame).toContain("Tab to switch runtime");
+
+      ui.mockInput.pressTab();
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("Ask alpha anything");
+      ui.mockInput.pressKey("p", { ctrl: true });
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("Command Palette");
+      ui.mockInput.pressTab();
+      await ui.renderOnce();
+      expect(host.store.readPreferences().defaultRuntimeId).toBe("alpha");
     } finally {
       ui.renderer.destroy();
       await host.dispose("test_end");

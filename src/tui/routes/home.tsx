@@ -81,6 +81,14 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
     props.snapshot.sessions.slice(0, HOME_RECENT_SESSION_LIMIT);
   const selectedRuntimeName = (): string =>
     props.runtimes.find((rt) => rt.id === props.selectedRuntimeId)?.name ?? props.selectedRuntimeId;
+  const switchHint = (): string => props.runtimes.length > 1 ? "Tab to switch runtime, " : "";
+  const cycleRuntime = (): void => {
+    const index = props.runtimes.findIndex((rt) => rt.id === props.selectedRuntimeId);
+    const next = props.runtimes[index + 1] ?? props.runtimes[0];
+    if (next !== undefined && next.id !== props.selectedRuntimeId) {
+      props.onSelectRuntime(next.id);
+    }
+  };
   const runtimeNameOf = (runtimeId: string): string =>
     props.runtimes.find((rt) => rt.id === runtimeId)?.name ?? runtimeId;
   const nowMs = (): number => (props.now === undefined ? Date.now() : props.now());
@@ -162,9 +170,10 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
             effort={props.selectedEffort}
           />
           <PromptTextarea
-            placeholder={`Ask ${selectedRuntimeName()} anything... (Enter to send, / for commands)`}
+            placeholder={`Ask ${selectedRuntimeName()} anything... (${switchHint()}Enter to send, / for commands)`}
             focused={props.focused}
             suggestions={props.suggestions}
+            onTab={cycleRuntime}
             onSubmit={props.onSubmitPrompt}
             {...(props.composerRef === undefined ? {} : { handleRef: props.composerRef })}
           />

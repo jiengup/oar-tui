@@ -30,6 +30,7 @@ export interface PromptTextareaProps {
   readonly focused?: boolean;
   readonly disabled?: boolean;
   readonly statusHint?: string;
+  readonly onTab?: () => void;
   readonly onSubmit: (text: string) => void | Promise<void>;
   readonly handleRef?: (handle: PromptComposerHandle) => void;
 }
@@ -107,17 +108,22 @@ export function PromptTextarea(props: PromptTextareaProps): JSX.Element {
     }
     if (event.name === "up" || event.name === "down" || event.name === "tab") { syncPrefix(); }
     const options = matches();
-    if (options.length > 0 && !event.shift && !event.ctrl && !event.meta && event.super !== true) {
-      if (event.name === "up" || event.name === "down") {
+    if (!event.shift && !event.ctrl && !event.meta && event.super !== true) {
+      if (options.length > 0 && (event.name === "up" || event.name === "down")) {
         event.preventDefault();
         const step = event.name === "up" ? -1 : 1;
         setSelected((index) => (index + step + options.length) % options.length);
         return;
       }
-      const option = options[selected()];
-      if (event.name === "tab" && option !== undefined) {
-        event.preventDefault();
-        handle.setDraft(option.label);
+      if (event.name === "tab") {
+        const option = options[selected()];
+        if (option !== undefined) {
+          event.preventDefault();
+          handle.setDraft(option.label);
+        } else if (props.onTab !== undefined && props.focused !== false && props.disabled !== true) {
+          event.preventDefault();
+          props.onTab();
+        }
         return;
       }
     }
