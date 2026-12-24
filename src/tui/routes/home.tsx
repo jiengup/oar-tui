@@ -2,14 +2,14 @@ import { TextAttributes } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
 import { For, Show, type JSX } from "solid-js";
 import type { HostSnapshot } from "../../host/index.js";
-import type { StoredSessionRecord } from "../../storage/index.js";
+import type { SessionStatusSummary, StoredSessionRecord } from "../../storage/index.js";
 import { ComposerConfigBar } from "../components/dock/composer-config-bar.js";
 import {
   PromptTextarea,
   type PromptComposerHandle,
 } from "../components/dock/prompt-textarea.js";
 import type { SlashSuggestion } from "../slash-commands.js";
-import { useTheme } from "../theme.js";
+import { useTheme, type ThemePalette } from "../theme.js";
 
 export interface HomeRuntimeItem {
   readonly id: string;
@@ -64,6 +64,37 @@ export function formatSessionAge(iso: string, nowMs: number): string {
     return `${days}d ago`;
   }
   return iso.slice(0, 10);
+}
+
+export interface SessionStatusIndicator {
+  readonly dot: string;
+  readonly color: string;
+  readonly label: string;
+  readonly dim: boolean;
+}
+
+export function sessionStatusIndicator(
+  summary: SessionStatusSummary | undefined,
+  palette: ThemePalette,
+): SessionStatusIndicator {
+  const kind = summary?.kind ?? "idle";
+  const label = summary?.label ?? "Idle";
+  if (kind === "thinking" || kind === "compacting") {
+    return { dot: "●", color: palette.accent, label, dim: false };
+  }
+  if (kind === "tool_calling" || kind === "stopping") {
+    return { dot: "●", color: palette.warning, label, dim: false };
+  }
+  if (kind === "responding") {
+    return { dot: "●", color: palette.success, label, dim: false };
+  }
+  if (kind === "waiting_input") {
+    return { dot: "◉", color: palette.warning, label, dim: false };
+  }
+  if (kind === "failed") {
+    return { dot: "●", color: palette.error, label, dim: false };
+  }
+  return { dot: "○", color: palette.muted, label, dim: true };
 }
 
 function SectionTitle(props: { readonly children: JSX.Element }): JSX.Element {
@@ -192,27 +223,40 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
             <SectionTitle>Your Sessions</SectionTitle>
             <box flexDirection="column" paddingTop={1}>
               <For each={recentSessions()}>
-                {(record) => (
-                  <box
-                    flexDirection="row"
-                    justifyContent="space-between"
-                    gap={2}
-                    onMouseUp={() => {
-                      void props.onResumeSession(record);
-                    }}
-                  >
-                    <box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
-                      <text fg={palette().accent}>▸</text>
-                      <text fg={palette().fg} wrapMode="none" truncate={true}>{record.title}</text>
+                {(record) => {
+                  const indicator = (): SessionStatusIndicator =>
+                    sessionStatusIndicator(props.snapshot.sessionStatuses[record.id], palette());
+                  return (
+                    <box
+                      flexDirection="row"
+                      justifyContent="space-between"
+                      gap={2}
+                      onMouseUp={() => {
+                        void props.onResumeSession(record);
+                      }}
+                    >
+                      <box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
+                        <text fg={palette().accent}>▸</text>
+                        <text fg={palette().fg} wrapMode="none" truncate={true}>{record.title}</text>
+                      </box>
+                      <box flexDirection="row" gap={2} flexShrink={0}>
+                        <box flexDirection="row" gap={1} flexShrink={0}>
+                          <text fg={indicator().color}>{indicator().dot}</text>
+                          <text
+                            fg={indicator().color}
+                            attributes={indicator().dim ? TextAttributes.DIM : TextAttributes.NONE}
+                          >
+                            {indicator().label}
+                          </text>
+                        </box>
+                        <text fg={palette().muted}>{runtimeNameOf(record.runtimeId)}</text>
+                        <text fg={palette().muted} attributes={TextAttributes.DIM}>
+                          {formatSessionAge(record.updatedAt, nowMs())}
+                        </text>
+                      </box>
                     </box>
-                    <box flexDirection="row" gap={1} flexShrink={0}>
-                      <text fg={palette().muted}>{runtimeNameOf(record.runtimeId)}</text>
-                      <text fg={palette().muted} attributes={TextAttributes.DIM}>
-                        {formatSessionAge(record.updatedAt, nowMs())}
-                      </text>
-                    </box>
-                  </box>
-                )}
+                  );
+                }}
               </For>
             </box>
           </box>

@@ -37,6 +37,7 @@ import {
 } from "./types.js";
 
 export { createInstallationCache, type InstallationCache } from "./installation-cache.js";
+export { persistSessionStatus } from "./session-status.js";
 
 export interface LiveSessionAttachment {
   readonly session: Session;

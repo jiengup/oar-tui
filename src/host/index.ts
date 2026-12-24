@@ -15,6 +15,8 @@ export type {
   RuntimeProbeSummary,
   SessionConnectionMode,
 } from "./types.js";
+export { deriveSessionStatus } from "./session-status.js";
+export type { DeriveSessionStatusOptions } from "./session-status.js";
 export { createLoginFlowController } from "./login-flow.js";
 export type {
   LoginFlowController,

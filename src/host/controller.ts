@@ -2,37 +2,21 @@ import type { AuthStatus, ListModelsResult, LoginOptions, LoginResult, Session }
 import type { AvailableInstallation, Runtime } from "@botiverse/oar/capabilities";
 import { initialSessionView, initialTaskState, type SessionView, type TaskMap } from "@botiverse/oar/observe";
 import {
-  createSessionCache,
-  createSessionIndexStore,
-  mergeUserPreferences,
-  type ApprovalPolicy,
-  type StoredSessionRecord,
-  type UserPreferences,
+  createSessionCache, createSessionIndexStore, createSessionStatusStore, mergeUserPreferences,
+  type ApprovalPolicy, type StoredSessionRecord, type UserPreferences,
 } from "../storage/index.js";
 import { describeEffectiveCapabilities } from "./capabilities.js";
 import { createDefaultRuntimeCatalog } from "./catalog.js";
 import { createLoginFlowController } from "./login-flow.js";
 import { createSessionActions } from "./session-actions.js";
 import {
-  attachLiveSession,
-  connectResumedSession,
-  createInstallationCache,
-  loadSessionHistory,
-  openFreshSession,
-  probeRuntimeSummary,
-  type LiveSessionAttachment,
+  attachLiveSession, connectResumedSession, createInstallationCache, loadSessionHistory,
+  openFreshSession, persistSessionStatus, probeRuntimeSummary, type LiveSessionAttachment,
 } from "./session-bridge.js";
 import {
-  SerialQueue,
-  classifyOpenError,
-  type HostController,
-  type HostControllerOptions,
-  type HostError,
-  type HostListener,
-  type HostSnapshot,
-  type OpenNewSessionInput,
-  type ResumeSessionInput,
-  type RuntimeProbeSummary,
+  SerialQueue, classifyOpenError, type HostController, type HostControllerOptions,
+  type HostError, type HostListener, type HostSnapshot, type OpenNewSessionInput,
+  type ResumeSessionInput, type RuntimeProbeSummary,
 } from "./types.js";
 
 const DEFAULT_STALL_AFTER_MS = 20_000;
@@ -40,6 +24,7 @@ const DEFAULT_STALL_AFTER_MS = 20_000;
 export function createHostController(options: HostControllerOptions = {}): HostController {
   const catalog = options.catalog ?? createDefaultRuntimeCatalog();
   const store = options.store ?? createSessionIndexStore(options.stateDir);
+  const statusStore = options.statusStore ?? createSessionStatusStore({ stateDir: store.stateDir });
   const cache = options.cache ?? createSessionCache({ stateDir: store.stateDir });
   const stallAfterMs = options.stallAfterMs ?? DEFAULT_STALL_AFTER_MS;
   const recorderName = options.recorderName ?? "oar-tui";
@@ -61,6 +46,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     error: null,
     preferences: store.readPreferences(),
     sessions: store.listSessions(),
+    sessionStatuses: statusStore.listStatuses(),
     runtimes: [],
     loginFlow: loginFlow.getState(),
   };
@@ -113,10 +99,15 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     const attachment = attachLiveSession({
       runtime, session, record, baseView, baseTasks, openIndex,
       store, recorderName, stallAfterMs,
-      onUpdate(update): void { emit({ view: update.view, tasks: update.tasks, stall: null }); },
+      onUpdate(update): void {
+        const nextStatuses = persistSessionStatus(statusStore, snapshot.sessionStatuses, record.id, update.view, false);
+        emit({ view: update.view, tasks: update.tasks, stall: null, ...(nextStatuses === undefined ? {} : { sessionStatuses: nextStatuses }) });
+      },
       onStall(info): void { emit({ stall: info }); },
       onVoyageFinalized(finalized): void {
         cache.set(finalized.record.id, finalized.record.voyageFiles, { view: finalized.view, tasks: finalized.tasks });
+        const nextStatuses = persistSessionStatus(statusStore, snapshot.sessionStatuses, finalized.record.id, finalized.view, true);
+        if (nextStatuses !== undefined) { emit({ sessionStatuses: nextStatuses }); }
       },
     });
     activeAttachment = attachment;
@@ -127,6 +118,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
       lastSessionId: attachment.updatedRecord.id,
     };
     store.writePreferences(nextPrefs);
+    const nextStatuses = persistSessionStatus(statusStore, snapshot.sessionStatuses, attachment.updatedRecord.id, baseView, false);
 
     emit({
       mode: "live",
@@ -139,6 +131,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
       error: null,
       preferences: nextPrefs,
       sessions: store.listSessions(),
+      ...(nextStatuses === undefined ? {} : { sessionStatuses: nextStatuses }),
     });
     return attachment.updatedRecord;
   };
@@ -153,6 +146,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
   return {
     catalog,
     store,
+    statusStore,
     cache,
     loginFlow,
     ...actions,
@@ -290,7 +284,10 @@ export function createHostController(options: HostControllerOptions = {}): HostC
       emit({ preferences: next });
     },
     dispose: async (reason = "host_dispose"): Promise<void> => {
-      await serial.run(async () => { loginFlow.cancel(); await teardownActive(reason); emit({ mode: "idle", capabilities: null, stall: null }); });
+      await serial.run(async () => {
+        loginFlow.cancel(); await teardownActive(reason); statusStore.clearOwnedActiveStatuses(process.pid);
+        emit({ mode: "idle", capabilities: null, stall: null, sessionStatuses: statusStore.listStatuses() });
+      });
     },
   };
 }
