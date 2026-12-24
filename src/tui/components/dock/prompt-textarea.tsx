@@ -93,6 +93,7 @@ export function PromptTextarea(props: PromptTextareaProps): JSX.Element {
     },
     getDraft: () => editor?.plainText ?? "",
     clear: () => {
+      if (props.disabled === true) { return; }
       historyIndex = -1;
       savedDraft = "";
       setPasteNotice(null);
@@ -220,10 +221,11 @@ export function PromptTextarea(props: PromptTextareaProps): JSX.Element {
           // Blurring alone still lets a mouse click focus the native editor.
           createRenderEffect(() => {
             el.focusable = props.disabled !== true;
+            if (el.focusable && props.focused !== false) { el.focus(); }
+            else { el.blur(); }
           });
           props.handleRef?.(handle);
         }}
-        focused={props.focused ?? true}
         height={3}
         maxHeight={8}
         placeholder={props.placeholder}
