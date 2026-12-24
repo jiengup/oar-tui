@@ -78,6 +78,7 @@ describe("HomeRoute layout", () => {
       expect(frame).toContain("○ alpha");
       expect(frame).toContain("Your Sessions");
       expect(frame).toContain("Seeded session prompt");
+      expect(frame).toContain("○ Idle");
       expect(frame).not.toContain("Recent Sessions");
       expect(frame).not.toContain("click to resume");
 
@@ -87,6 +88,58 @@ describe("HomeRoute layout", () => {
       expect(runtimesAt).toBeGreaterThanOrEqual(0);
       expect(composerAt).toBeGreaterThan(runtimesAt);
       expect(sessionsAt).toBeGreaterThan(composerAt);
+    } finally {
+      ui.renderer.destroy();
+      await host.dispose("test_end");
+    }
+  });
+
+  test("renders persisted active and failed session status indicators on Home", async () => {
+    const ts = "2026-12-24T12:00:00.000Z";
+    const stateDir = makeTempDir();
+    const alpha = scriptedRuntime({ id: "alpha", turn: (t) => { t.say("ok"); } });
+    const seed = createHostController({ catalog: createRuntimeCatalog([alpha]), stateDir });
+    const recA = await seed.openNewSession({ runtimeId: "alpha", cwd: stateDir, title: "Active Session" });
+    await delay(20);
+    const recB = await seed.openNewSession({ runtimeId: "alpha", cwd: stateDir, title: "Failed Session" });
+    await delay(20);
+    await seed.dispose("seed");
+
+    seed.statusStore.setStatus(recA.id, {
+      kind: "tool_calling",
+      label: "Tool",
+      updatedAt: ts,
+      ownerPid: process.pid,
+    });
+    seed.statusStore.setStatus(recB.id, {
+      kind: "failed",
+      label: "Failed",
+      updatedAt: ts,
+    });
+
+    const host = createHostController({ catalog: createRuntimeCatalog([alpha]), stateDir });
+    const ui = await testRender(
+      () => (
+        <OarTuiApp
+          host={host}
+          cwd={stateDir}
+          initialRuntimeId="alpha"
+          initialThemeMode="dark"
+          enableNativeClipboard={false}
+          installSignalHandlers={false}
+        />
+      ),
+      { width: 100, height: 34 },
+    );
+
+    try {
+      await delay(60);
+      await ui.renderOnce();
+      const frame = ui.captureCharFrame();
+      expect(frame).toContain("Active Session");
+      expect(frame).toContain("● Tool");
+      expect(frame).toContain("Failed Session");
+      expect(frame).toContain("● Failed");
     } finally {
       ui.renderer.destroy();
       await host.dispose("test_end");
