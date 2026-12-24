@@ -27,27 +27,30 @@ export interface ThemePalette {
   readonly success: string;
 }
 
+/** Raft brand yellow; the dark theme uses it directly, the light theme a deeper shade for contrast on white. */
+export const RAFT_YELLOW = "#ffd43b";
+
 export const DARK_THEME: ThemePalette = {
   mode: "dark",
   bg: "#111318",
   fg: "#e6edf3",
   muted: "#8b949e",
-  accent: "#58a6ff",
+  accent: RAFT_YELLOW,
   border: "#30363d",
   headerBg: "#161b22",
   surface: "#161b22",
   surfaceElevated: "#1f2630",
   inputBg: "#161b22",
   inputFocusBg: "#1c222b",
-  selectionBg: "#264f78",
+  selectionBg: "#5c4813",
   selectionFg: "#ffffff",
-  userBorder: "#58a6ff",
+  userBorder: RAFT_YELLOW,
   toolBorder: "#484f58",
   subagentBorder: "#a371f7",
   diffAdded: "#3fb950",
   diffRemoved: "#f85149",
   error: "#f85149",
-  warning: "#d29922",
+  warning: "#f0883e",
   success: "#3fb950",
 };
 
@@ -56,22 +59,22 @@ export const LIGHT_THEME: ThemePalette = {
   bg: "#ffffff",
   fg: "#1f2328",
   muted: "#59636e",
-  accent: "#0969da",
+  accent: "#9a7200",
   border: "#d0d7de",
   headerBg: "#f6f8fa",
   surface: "#f6f8fa",
   surfaceElevated: "#eaeef2",
   inputBg: "#f6f8fa",
   inputFocusBg: "#ffffff",
-  selectionBg: "#b6d7ff",
+  selectionBg: "#fff1b8",
   selectionFg: "#1f2328",
-  userBorder: "#0969da",
+  userBorder: "#e0b000",
   toolBorder: "#afb8c1",
   subagentBorder: "#8250df",
   diffAdded: "#1a7f37",
   diffRemoved: "#cf222e",
   error: "#cf222e",
-  warning: "#9a6700",
+  warning: "#bc4c00",
   success: "#1a7f37",
 };
 
