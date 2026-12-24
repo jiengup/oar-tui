@@ -1,6 +1,6 @@
-import { TextAttributes } from "@opentui/core";
-import { useTerminalDimensions } from "@opentui/solid";
-import { For, Show, type JSX } from "solid-js";
+import { TextAttributes, type ScrollBoxRenderable } from "@opentui/core";
+import { useKeyboard, usePaste, useTerminalDimensions } from "@opentui/solid";
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 import type { HostSnapshot } from "../../host/index.js";
 import type { StoredSessionRecord } from "../../storage/index.js";
 import { ComposerConfigBar } from "../components/dock/composer-config-bar.js";
@@ -77,14 +77,72 @@ function SectionTitle(props: { readonly children: JSX.Element }): JSX.Element {
 
 export function HomeRoute(props: HomeRouteProps): JSX.Element {
   const { palette } = useTheme();
-  const recentSessions = (): readonly StoredSessionRecord[] =>
-    props.snapshot.sessions.slice(0, HOME_RECENT_SESSION_LIMIT);
+  const recentSessions = createMemo(() => props.snapshot.sessions.slice(0, HOME_RECENT_SESSION_LIMIT));
+  const [selectedSession, setSelectedSession] = createSignal<string>();
+  const selectedIndex = createMemo(() => recentSessions().findIndex((record) => record.id === selectedSession()));
+  const size = useTerminalDimensions();
+  let list: ScrollBoxRenderable | null = null;
+  let composer: PromptComposerHandle | null = null;
+  let typeNext = false;
+
+  createEffect(on([size, selectedIndex], () => {
+    const index = selectedIndex();
+    const box = list;
+    if (index === -1 || box === null) { return; }
+    box.afterLayout(() => {
+      if (index < box.scrollTop) { box.scrollTo(index); }
+      else if (index >= box.scrollTop + box.height) { box.scrollTo(index - box.height + 1); }
+    });
+  }));
+
+  const clearSelection = (): void => {
+    typeNext = false;
+    setSelectedSession(undefined);
+  };
+  usePaste(clearSelection);
+  useKeyboard((key) => {
+    const modified = key.ctrl || key.meta || key.super === true || key.shift;
+    const moving = key.sequence === "j" || key.sequence === "k";
+    const enter = key.name === "return" || key.name === "enter" || key.name === "kpenter";
+    if (!props.focused || key.defaultPrevented || modified || typeNext ||
+      (!moving && !enter && key.name !== "escape") ||
+      list === null || list.height === 0 || composer?.getDraft() !== "") {
+      clearSelection();
+      return;
+    }
+    const sessions = recentSessions();
+    const index = selectedIndex();
+    if (moving) {
+      const next = key.sequence === "j"
+        ? sessions[index + 1] ?? sessions[0]
+        : sessions[index - 1] ?? sessions.at(-1);
+      if (next !== undefined) {
+        key.preventDefault();
+        setSelectedSession(next.id);
+      }
+      return;
+    }
+    setSelectedSession(undefined);
+    typeNext = key.name === "escape";
+    const target = sessions[index];
+    if (enter && target !== undefined) {
+      key.preventDefault();
+      if (key.repeated !== true) { void props.onResumeSession(target); }
+    }
+  });
+
   const selectedRuntimeName = (): string =>
     props.runtimes.find((rt) => rt.id === props.selectedRuntimeId)?.name ?? props.selectedRuntimeId;
+  const cycleRuntime = (): void => {
+    const index = props.runtimes.findIndex((rt) => rt.id === props.selectedRuntimeId);
+    const next = props.runtimes[index + 1] ?? props.runtimes[0];
+    if (next !== undefined && next.id !== props.selectedRuntimeId) {
+      props.onSelectRuntime(next.id);
+    }
+  };
   const runtimeNameOf = (runtimeId: string): string =>
     props.runtimes.find((rt) => rt.id === runtimeId)?.name ?? runtimeId;
   const nowMs = (): number => (props.now === undefined ? Date.now() : props.now());
-  const size = useTerminalDimensions();
   const roomy = (): boolean => size().height >= HOME_FULL_HEADER_MIN_HEIGHT;
 
   return (
@@ -98,6 +156,7 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
       paddingTop={1}
       paddingLeft={2}
       paddingRight={2}
+      onMouseDown={clearSelection}
     >
       <box
         flexDirection="column"
@@ -155,6 +214,9 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
                 );
               }}
             </For>
+            <Show when={props.runtimes.length > 1}>
+              <text fg={palette().muted} flexShrink={0}>Tab switch</text>
+            </Show>
           </box>
           <ComposerConfigBar
             runtimeId={props.selectedRuntimeId}
@@ -165,8 +227,12 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
             placeholder={`Ask ${selectedRuntimeName()} anything... (Enter to send, / for commands)`}
             focused={props.focused}
             suggestions={props.suggestions}
+            onTab={cycleRuntime}
             onSubmit={props.onSubmitPrompt}
-            {...(props.composerRef === undefined ? {} : { handleRef: props.composerRef })}
+            handleRef={(handle) => {
+              composer = handle;
+              props.composerRef?.(handle);
+            }}
           />
         </box>
 
@@ -188,12 +254,20 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
         </Show>
 
         <Show when={recentSessions().length > 0}>
-          <box flexDirection="column" minHeight={0}>
-            <SectionTitle>Your Sessions</SectionTitle>
-            <box flexDirection="column" paddingTop={1}>
+          <box flexDirection="column" flexGrow={1} minHeight={0} gap={roomy() ? 1 : 0}>
+            <box flexDirection="row" gap={2} flexShrink={0}>
+              <SectionTitle>Your Sessions</SectionTitle>
+              <text fg={palette().muted} height={1} truncate={true}>
+                {size().width < 54 ? "j/k · Enter open · Esc type" : "j/k select · Enter open · Esc type"}
+              </text>
+            </box>
+            <scrollbox ref={(el) => { list = el; }} flexGrow={1} minHeight={0} focusable={false}>
               <For each={recentSessions()}>
                 {(record) => (
                   <box
+                    height={1}
+                    flexShrink={0}
+                    backgroundColor={selectedSession() === record.id ? palette().selectionBg : palette().bg}
                     flexDirection="row"
                     justifyContent="space-between"
                     gap={2}
@@ -202,7 +276,7 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
                     }}
                   >
                     <box flexDirection="row" gap={1} flexShrink={1} minWidth={0}>
-                      <text fg={palette().accent}>▸</text>
+                      <text fg={palette().accent}>{selectedSession() === record.id ? "▸" : " "}</text>
                       <text fg={palette().fg} wrapMode="none" truncate={true}>{record.title}</text>
                     </box>
                     <box flexDirection="row" gap={1} flexShrink={0}>
@@ -214,7 +288,7 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
                   </box>
                 )}
               </For>
-            </box>
+            </scrollbox>
           </box>
         </Show>
       </box>
