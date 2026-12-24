@@ -1,18 +1,18 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
-import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { scriptedRuntime } from "@botiverse/oar/testing";
 import { testRender } from "@opentui/solid";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createHostController, createRuntimeCatalog } from "../../src/host/index.js";
+import { createSessionIndexStore } from "../../src/storage/index.js";
 import { OarTuiApp } from "../../src/tui/app.js";
 import { formatSessionAge } from "../../src/tui/routes/home.js";
 
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "oar-tui-home-"));
+  const dir = mkdtempSync(`${os.tmpdir()}/oar-tui-home-`);
   tempDirs.push(dir);
   return dir;
 }
@@ -41,6 +41,61 @@ describe("formatSessionAge", () => {
 });
 
 describe("HomeRoute layout", () => {
+  test("j/k selects visible sessions, wraps and resumes only the highlighted session", async () => {
+    const stateDir = makeTempDir();
+    const store = createSessionIndexStore(stateDir);
+    for (const day of [1, 2, 3, 4, 5, 6]) {
+      const id = `session-${day}`;
+      const stamp = `2026-12-0${day}T12:00:00.000Z`;
+      store.upsertSession({
+        id, nativeSessionId: id, cwd: stateDir, runtimeId: "demo", title: `Session ${day}`,
+        createdAt: stamp, updatedAt: stamp, voyageFiles: [],
+      });
+    }
+    const runtime = scriptedRuntime({ id: "demo", turn: () => {} });
+    const host = createHostController({ catalog: createRuntimeCatalog([runtime]), stateDir });
+    const ui = await testRender(
+      () => <OarTuiApp host={host} cwd={stateDir} initialThemeMode="dark"
+        enableNativeClipboard={false} installSignalHandlers={false} />,
+      { width: 64, height: 16 },
+    );
+    try {
+      const keys = ui.mockInput;
+      const frame = async (): Promise<string> => {
+        await ui.renderOnce();
+        return ui.captureCharFrame();
+      };
+      expect(await frame()).toMatch(/Your Sessions +j\/k select/u);
+      keys.pressKey("j");
+      expect(await frame()).toContain("▸ Session 6");
+      keys.pressKey("j");
+      expect(await frame()).toContain("▸ Session 5");
+      keys.pressKey("k");
+      expect(await frame()).toContain("▸ Session 6");
+      keys.pressKey("k");
+      expect(await frame()).toContain("▸ Session 2");
+      ui.resize(48, 15);
+      await frame();
+      expect(await frame()).toContain("▸ Session 2");
+      keys.pressKey("j");
+      expect(await frame()).toContain("▸ Session 6");
+      expect(host.getSnapshot().activeRecord).toBeNull();
+      keys.pressEscape();
+      await delay(40);
+      expect(await frame()).not.toContain("▸ Session");
+      await keys.typeText("jk draft");
+      expect(await frame()).toContain("│ jk draft");
+      keys.pressKey("c", { ctrl: true });
+      keys.pressKey("k");
+      expect(await frame()).toContain("▸ Session 2");
+      keys.pressEnter();
+      await vi.waitFor(() => { expect(host.getSnapshot().activeRecord?.id).toBe("session-2"); });
+    } finally {
+      await ui.dispose();
+      await host.dispose("test_end");
+    }
+  });
+
   test("Tab cycles runtimes in display order and sends the intact draft with the selected runtime", async () => {
     const stateDir = makeTempDir();
     const inputs: string[] = [];
@@ -57,6 +112,10 @@ describe("HomeRoute layout", () => {
     try {
       await ui.renderOnce();
       const keys = ui.mockInput;
+      await keys.typeText("jk");
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("│ jk");
+      keys.pressKey("c", { ctrl: true });
       keys.pressTab({ shift: true });
       await ui.renderOnce();
       expect(ui.captureCharFrame()).toContain("Model beta-max");
@@ -141,7 +200,13 @@ describe("HomeRoute layout", () => {
       expect(runtimesAt).toBeGreaterThanOrEqual(0);
       expect(composerAt).toBeGreaterThan(runtimesAt);
       expect(sessionsAt).toBeGreaterThan(composerAt);
-      expect(frame).toContain("Tab to switch runtime");
+      expect(frame).toMatch(/○ alpha +● beta +Tab switch/u);
+      expect(frame).toMatch(/Your Sessions +j\/k select · Enter open · Esc type/u);
+      await ui.mockInput.typeText("check jk");
+      await ui.renderOnce();
+      expect(ui.captureCharFrame()).toContain("│ check jk");
+      expect(ui.captureCharFrame()).toContain("Tab switch");
+      ui.mockInput.pressKey("c", { ctrl: true });
 
       ui.mockInput.pressTab();
       await ui.renderOnce();
