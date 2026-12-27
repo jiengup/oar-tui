@@ -40,6 +40,7 @@ export { createInstallationCache, type InstallationCache } from "./installation-
 
 export interface LiveSessionAttachment {
   readonly session: Session;
+  readonly hasReportedEffort: () => boolean;
   readonly updatedRecord: StoredSessionRecord;
   readonly teardown: (reason: string) => Promise<void>;
 }
@@ -87,6 +88,7 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
   const streamId = `open-${String(params.openIndex)}`;
   let liveView = params.baseView;
   let liveTaskState: TaskState = { ...initialTaskState(), tasks: params.baseTasks };
+  let reportedEffort = false;
   let disposed = false;
 
   const unsubEvents: Unsubscribe = params.session.rawEvents(
@@ -95,6 +97,10 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
         return;
       }
       voyage.record(rawRecord);
+      if (!reportedEffort && rawRecord.kind === "frame" && rawRecord.sessionId === params.session.id &&
+        rawRecord.agentPath.length === 0 && rawRecord.body.events.some((event) => event.kind === "effort")) {
+        reportedEffort = true;
+      }
       liveView = reduceSessionView(liveView, rawRecord, streamId);
       liveTaskState = reduceTaskState(liveTaskState, rawRecord);
       params.onUpdate({ view: liveView, tasks: liveTaskState.tasks });
@@ -113,6 +119,7 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
 
   return {
     session: params.session,
+    hasReportedEffort: () => reportedEffort,
     updatedRecord,
     teardown: async (reason: string): Promise<void> => {
       if (disposed) {

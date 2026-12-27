@@ -145,6 +145,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
 
   const actions = createSessionActions({
     getSession: (): Session | null => activeAttachment?.session ?? null,
+    hasReportedEffort: () => activeAttachment?.hasReportedEffort() ?? false,
     getSnapshot: (): HostSnapshot => snapshot,
     store,
     emit,

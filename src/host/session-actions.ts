@@ -26,6 +26,7 @@ export type SessionActionMethods = Pick<
 
 export interface SessionActionContext {
   readonly getSession: () => Session | null;
+  readonly hasReportedEffort: () => boolean;
   readonly getSnapshot: () => HostSnapshot;
   readonly store: SessionIndexStore;
   readonly emit: (patch: Partial<HostSnapshot>) => void;
@@ -95,11 +96,17 @@ export function createSessionActions(ctx: SessionActionContext): SessionActionMe
       }
       const outcome = await session.configure(config);
       const record = ctx.getSnapshot().activeRecord;
-      if (outcome.kind === "accepted" && record !== null) {
+      if (outcome.kind === "accepted" && record !== null && ctx.getSession() === session) {
+        const { effort: previousEffort, ...metadata } = record;
+        const model = session.model().value;
+        const serviceTier = session.serviceTier().value;
+        const effort = session.effort().value ??
+          (ctx.hasReportedEffort() || config.effort === null ? undefined : previousEffort);
         const updated: StoredSessionRecord = {
-          ...record,
-          ...(typeof config.model === "string" ? { model: config.model } : {}),
-          ...(typeof config.effort === "string" ? { effort: config.effort } : {}),
+          ...metadata,
+          ...(model === null ? {} : { model }),
+          ...(effort === undefined ? {} : { effort }),
+          ...(serviceTier === null ? {} : { serviceTier }),
           updatedAt: new Date().toISOString(),
         };
         ctx.store.upsertSession(updated);
