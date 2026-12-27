@@ -1,5 +1,5 @@
 import { useRenderer, useSelectionHandler } from "@opentui/solid";
-import { batch, createMemo, createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { batch, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import type { HostController, HostSnapshot } from "../host/index.js";
 import { createTranscriptStore, projectTranscript, reconcileTranscriptStore } from "../projection/index.js";
 import { ActiveDialogOverlay, type ActiveDialog, type ModelSelectionResult } from "./components/dialogs/index.js";
@@ -130,14 +130,11 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     if (text.length > 0) { clipboard.copy(text); showToast("Copied selection to clipboard", 1500); }
   });
 
-  let prevRecord = initialSnapshot.activeRecord;
-  let prevMode = initialSnapshot.mode;
   const unsubscribeHost = props.host.subscribe((next) => {
+    const previous = untrack(snapshot);
     const enteredSession = next.activeRecord !== null && (
-      next.activeRecord !== prevRecord || (next.mode === "resuming" && prevMode !== "resuming")
+      next.activeRecord !== previous.activeRecord || (next.mode === "resuming" && previous.mode !== "resuming")
     );
-    prevRecord = next.activeRecord;
-    prevMode = next.mode;
     batch(() => {
       setSnapshot(next);
       reconcileTranscriptStore(transcriptStore, setTranscriptStore, projectTranscript(next.view, next));
@@ -205,13 +202,13 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     if (route() === "home") { await dispatchSlashCommand("/new", slashContext); }
     await props.host.deliverInput(text);
   };
+  const hasPendingDock = (): boolean =>
+    transcriptStore.pendingApprovals.length > 0 || transcriptStore.pendingQuestions.length > 0;
   const handleEditInput = async (inputId: string, text: string): Promise<void> => {
     const outcome = await props.host.withdrawInput(inputId);
     if (outcome !== null && outcome.kind === "accepted") {
       composerHandle?.setDraft(text);
-      if (transcriptStore.pendingApprovals.length === 0 && transcriptStore.pendingQuestions.length === 0) {
-        composerHandle?.focus();
-      }
+      if (!hasPendingDock()) { composerHandle?.focus(); }
     }
   };
 
@@ -222,7 +219,11 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
           mode: keymapMode,
           onClearInput: () => { if (composerHandle !== null && composerHandle.getDraft().length > 0) { composerHandle.clear(); } },
           onExit: () => { void exitLatch.trigger("ctrl_d"); },
-          onEscape: () => { interruptLatch.pressEscape(); },
+          onEscape: () => {
+            if (route() !== "session" || interruptLatch.pressEscape() !== "ignored") { return; }
+            if (snapshot().mode === "resuming" || hasPendingDock()) { return; }
+            if (composerHandle?.getDraft() === "") { slashContext.onRouteHome(); }
+          },
           onCommandPalette: () => { dialogs.open("command"); },
           onScrollPageUp: () => { scrollbox?.scrollBy(-10); },
           onScrollPageDown: () => { scrollbox?.scrollBy(10); },

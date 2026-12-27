@@ -97,6 +97,8 @@ describe("OarTuiApp progressive resume rendering", () => {
       await setup.mockMouse.click(6, row, 0, { delayMs: 0 });
       await setup.mockInput.typeText("blocked");
       await setup.mockInput.pasteBracketedText("pasted");
+      setup.mockInput.pressEscape();
+      await delay(40);
       await setup.renderOnce();
       expect(setup.captureCharFrame()).toContain("Reconnecting to session...");
       expect(setup.captureCharFrame()).not.toMatch(/blocked|pasted/u);

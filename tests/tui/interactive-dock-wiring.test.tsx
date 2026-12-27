@@ -199,6 +199,9 @@ describe("InteractiveDock wiring in OarTuiApp", () => {
       expect(initialFrame).toContain("Approval 1/1");
       expect(initialFrame).toContain("rm -rf /tmp/demo");
       expect(initialFrame).not.toContain("Target env?");
+      testSetup.mockInput.pressEscape();
+      await settleUi(renderOnce);
+      expect(testSetup.captureCharFrame()).toContain("Approval 1/1");
 
       // 2. Pressing 'a' submits allow_once; rejected outcome throws so user can retry.
       testSetup.mockInput.pressKey("a");

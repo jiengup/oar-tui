@@ -92,6 +92,7 @@ describe("OarTuiApp headless behavior", () => {
       testSetup.mockInput.pressEscape();
       await settleUi(renderOnce, 40);
       expect(testSetup.captureCharFrame()).not.toContain("Command Palette");
+      expect(testSetup.captureCharFrame()).toContain("Hello from OAR TUI!");
 
       expect(latchRef.current).not.toBeNull();
       await latchRef.current?.trigger("test_done");
@@ -101,6 +102,49 @@ describe("OarTuiApp headless behavior", () => {
       if (!testSetup.renderer.isDestroyed) {
         testSetup.renderer.destroy();
       }
+      await host.dispose("cleanup");
+    }
+  });
+
+  test("Esc returns to Home only with an empty session draft and keeps the session resumable", async () => {
+    const stateDir = makeTempDir();
+    const runtime = scriptedRuntime({ id: "demo", turn: (turn) => { turn.say("Saved reply"); } });
+    const host = createHostController({ catalog: createRuntimeCatalog([runtime]), stateDir });
+    const record = await host.openNewSession({ runtimeId: "demo", cwd: stateDir });
+    await host.deliverInput("Saved prompt");
+    const ui = await testRender(
+      () => <OarTuiApp host={host} cwd={stateDir} initialThemeMode="dark"
+        enableNativeClipboard={false} installSignalHandlers={false} />,
+      { width: 96, height: 30 },
+    );
+    try {
+      const keys = ui.mockInput;
+      await settleUi(ui.renderOnce);
+      expect(ui.captureCharFrame()).toContain("Saved reply");
+      const checkDraft = async (draft: string): Promise<void> => {
+        await keys.typeText(draft);
+        keys.pressEscape();
+        await settleUi(ui.renderOnce);
+        expect(ui.captureCharFrame()).toContain("Saved reply");
+        expect(ui.renderer.currentFocusedEditor?.plainText).toBe(draft);
+        keys.pressKey("c", { ctrl: true });
+      };
+      await checkDraft("draft");
+      await checkDraft(" ");
+      keys.pressEscape();
+      await settleUi(ui.renderOnce);
+      expect(ui.captureCharFrame()).toContain("Start building with demo");
+      expect(ui.captureCharFrame()).toContain("Saved prompt");
+      expect(ui.renderer.currentFocusedEditor?.plainText).toBe("");
+      expect(host.getSnapshot().activeRecord?.id).toBe(record.id);
+      keys.pressTab();
+      keys.pressTab();
+      keys.pressEnter();
+      await settleUi(ui.renderOnce);
+      expect(ui.captureCharFrame()).toContain("Saved reply");
+      expect(host.getSnapshot().activeRecord?.id).toBe(record.id);
+    } finally {
+      await ui.dispose();
       await host.dispose("cleanup");
     }
   });
