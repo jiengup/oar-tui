@@ -34,7 +34,7 @@
     "install:local": "npm run build && npm link"
   },
   "dependencies": {
-    "@botiverse/oar": "^0.156.0",
+    "@botiverse/oar": "^0.159.1",
     "@opentui/core": "0.9.19",
     "@opentui/keymap": "0.9.19",
     "@opentui/solid": "0.9.19",
