@@ -37,7 +37,12 @@ import {
 } from "./types.js";
 
 export { createInstallationCache, type InstallationCache } from "./installation-cache.js";
-export { findForeignActiveOwner, persistSessionStatus, startSessionStatusWatch } from "./session-status.js";
+export {
+  findForeignActiveOwner,
+  isOccupancyErrorCleared,
+  persistSessionStatus,
+  startSessionStatusWatch,
+} from "./session-status.js";
 
 export interface LiveSessionState {
   readonly view: SessionView;

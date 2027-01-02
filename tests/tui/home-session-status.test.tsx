@@ -110,4 +110,65 @@ describe("HomeRoute session status indicators", () => {
       await host.dispose("test_end");
     }
   });
+
+  test("falls back to Home when --resume is occupied, auto-clears stale occupancy banner on owner exit, and allows starting a new session", async () => {
+    const ts = "2027-01-02T12:00:00.000Z";
+    const stateDir = makeTempDir();
+    const foreignPid = process.pid + 10_000;
+    const alivePids = new Set<number>([process.pid, foreignPid]);
+    const alpha = scriptedRuntime({ id: "alpha", turn: (t) => { t.say("fresh reply"); } });
+
+    const seed = createHostController({ catalog: createRuntimeCatalog([alpha]), stateDir });
+    const occupied = await seed.openNewSession({ runtimeId: "alpha", cwd: stateDir, title: "Occupied" });
+    await seed.dispose("seed");
+
+    const statusStore = createSessionStatusStore({ stateDir, isPidAlive: (pid) => alivePids.has(pid) });
+    statusStore.setStatus(occupied.id, { kind: "responding", label: "Responding", updatedAt: ts, ownerPid: foreignPid });
+    const host = createHostController({ catalog: createRuntimeCatalog([alpha]), stateDir, statusStore });
+
+    const ui = await testRender(
+      () => (
+        <OarTuiApp
+          host={host}
+          cwd={stateDir}
+          initialRuntimeId="alpha"
+          initialResumeId={occupied.id}
+          initialThemeMode="dark"
+          enableNativeClipboard={false}
+          installSignalHandlers={false}
+        />
+      ),
+      { width: 100, height: 34 },
+    );
+
+    try {
+      await vi.waitFor(async () => {
+        await ui.renderOnce();
+        const frame = ui.captureCharFrame();
+        expect(frame).toContain("another process");
+        expect(frame).toContain("Occupied");
+      });
+
+      // Once the foreign owner exits, refreshing statuses clears the stale occupancy banner.
+      alivePids.delete(foreignPid);
+      host.refreshSessionStatuses();
+      await vi.waitFor(async () => {
+        await ui.renderOnce();
+        expect(ui.captureCharFrame()).not.toContain("another process");
+        expect(ui.captureCharFrame()).toContain("○ Idle");
+      });
+
+      // Because we fell back to Home, submitting a prompt creates a live session cleanly.
+      ui.mockInput.typeText("hello from home");
+      ui.mockInput.pressEnter();
+      await vi.waitFor(async () => {
+        await ui.renderOnce();
+        expect(host.getSnapshot().mode).toBe("live");
+        expect(ui.captureCharFrame()).toContain("fresh reply");
+      });
+    } finally {
+      ui.renderer.destroy();
+      await host.dispose("test_end");
+    }
+  });
 });

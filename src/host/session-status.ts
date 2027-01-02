@@ -101,6 +101,17 @@ export function findForeignActiveOwner(
   return undefined;
 }
 
+export function isOccupancyErrorCleared(
+  statusStore: SessionStatusStore,
+  error: { readonly kind: string; readonly sessionId?: string } | null,
+): boolean {
+  return (
+    error?.kind === "session_unavailable" &&
+    error.sessionId !== undefined &&
+    findForeignActiveOwner(statusStore, error.sessionId) === undefined
+  );
+}
+
 export function startSessionStatusWatch(
   statusStore: SessionStatusStore,
   onRefresh: () => void,

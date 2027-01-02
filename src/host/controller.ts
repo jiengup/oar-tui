@@ -12,8 +12,8 @@ import { createLoginFlowController } from "./login-flow.js";
 import { createSessionActions } from "./session-actions.js";
 import {
   attachLiveSession, connectResumedSession, createInstallationCache, findForeignActiveOwner,
-  loadSessionHistory, openFreshSession, persistSessionStatus, probeRuntimeSummary,
-  startSessionStatusWatch, type LiveSessionAttachment,
+  isOccupancyErrorCleared, loadSessionHistory, openFreshSession, persistSessionStatus,
+  probeRuntimeSummary, startSessionStatusWatch, type LiveSessionAttachment,
 } from "./session-bridge.js";
 import {
   SerialQueue, classifyOpenError, type HostController, type HostControllerOptions,
@@ -122,6 +122,14 @@ export function createHostController(options: HostControllerOptions = {}): HostC
     emit,
   });
 
+  const syncStatuses = (): SessionStatusMap => {
+    const next = statusStore.listStatuses();
+    const clearError = isOccupancyErrorCleared(statusStore, snapshot.error);
+    const changed = !isSameSessionStatusMap(snapshot.sessionStatuses, next);
+    if (changed || clearError) { emit({ ...(changed ? { sessionStatuses: next } : {}), ...(clearError ? { error: null } : {}) }); }
+    return snapshot.sessionStatuses;
+  };
+
   return {
     catalog,
     store,
@@ -210,8 +218,7 @@ export function createHostController(options: HostControllerOptions = {}): HostC
         const foreignOwner = findForeignActiveOwner(statusStore, stored.id);
         if (foreignOwner !== undefined) {
           const error: HostError = {
-            kind: "session_unavailable",
-            runtimeId: runtime.id,
+            kind: "session_unavailable", runtimeId: runtime.id, sessionId: stored.id,
             message: `Session is currently ${foreignOwner.label.toLowerCase()} in another process (PID ${String(foreignOwner.ownerPid)}).`,
           };
           const nextStatuses = statusStore.listStatuses();
@@ -273,16 +280,9 @@ export function createHostController(options: HostControllerOptions = {}): HostC
       store.writePreferences(next);
       emit({ preferences: next });
     },
-    refreshSessionStatuses: (): SessionStatusMap => {
-      const next = statusStore.listStatuses();
-      if (!isSameSessionStatusMap(snapshot.sessionStatuses, next)) { emit({ sessionStatuses: next }); }
-      return snapshot.sessionStatuses;
-    },
+    refreshSessionStatuses: syncStatuses,
     watchSessionStatuses: (watchOptions?: { readonly livenessIntervalMs?: number }): (() => void) => {
-      const stop = startSessionStatusWatch(statusStore, () => {
-        const next = statusStore.listStatuses();
-        if (!isSameSessionStatusMap(snapshot.sessionStatuses, next)) { emit({ sessionStatuses: next }); }
-      }, watchOptions?.livenessIntervalMs);
+      const stop = startSessionStatusWatch(statusStore, () => { syncStatuses(); }, watchOptions?.livenessIntervalMs);
       const cleanup = (): void => { statusWatchStoppers.delete(cleanup); stop(); };
       statusWatchStoppers.add(cleanup);
       return cleanup;

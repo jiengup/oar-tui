@@ -50,6 +50,7 @@ export interface HostError {
   readonly kind: HostErrorKind;
   readonly message: string;
   readonly runtimeId?: string;
+  readonly sessionId?: string;
   readonly expectedCwd?: string;
 }
 
