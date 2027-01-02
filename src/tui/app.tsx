@@ -245,7 +245,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
                 onSelectRuntime={(id) => { selectRuntime(id); }}
                 suggestions={suggestions}
                 onSubmitPrompt={handlePromptSubmit}
-                onResumeSession={async (record) => { await props.host.resumeStoredSession({ storedId: record.id }); }}
+                onResumeSession={async (record) => { try { await props.host.resumeStoredSession({ storedId: record.id }); } catch { /* Surfaced via snapshot.error. */ } }}
                 composerRef={(h) => { composerHandle = h; }}
               />
             }
@@ -285,7 +285,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
               commandItems={commandItems}
               onSelectRuntime={(id) => { selectRuntime(id, true); }}
               onApplyModel={handleApplyModel}
-              onResumeSession={async (record) => { await props.host.resumeStoredSession({ storedId: record.id }); }}
+              onResumeSession={async (record) => { try { await props.host.resumeStoredSession({ storedId: record.id }); } catch { /* Surfaced via snapshot.error. */ } }}
               onNewSession={async () => { await dispatchSlashCommand("/new", slashContext); }}
               onOpenLogin={() => { dialogs.open("login"); }}
               onCopyText={(text, label) => { clipboard.copy(text); showToast(`Copied ${label} to clipboard`, 1500); }}

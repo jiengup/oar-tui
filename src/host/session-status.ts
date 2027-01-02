@@ -1,5 +1,6 @@
 import type { RunningPhase, SessionView } from "@botiverse/oar/observe";
 import {
+  isActiveStatusKind,
   isSameSessionStatus,
   type SessionStatusKind,
   type SessionStatusMap,
@@ -81,6 +82,23 @@ export function persistSessionStatus(
   }
   statusStore.setStatus(sessionId, nextSummary);
   return { ...currentStatuses, [sessionId]: nextSummary };
+}
+
+export function findForeignActiveOwner(
+  statusStore: SessionStatusStore,
+  sessionId: string,
+  currentPid = process.pid,
+): SessionStatusSummary | undefined {
+  const summary = statusStore.getStatus(sessionId);
+  if (
+    summary !== undefined &&
+    isActiveStatusKind(summary.kind) &&
+    summary.ownerPid !== undefined &&
+    summary.ownerPid !== currentPid
+  ) {
+    return summary;
+  }
+  return undefined;
 }
 
 export function startSessionStatusWatch(

@@ -37,7 +37,7 @@ import {
 } from "./types.js";
 
 export { createInstallationCache, type InstallationCache } from "./installation-cache.js";
-export { persistSessionStatus, startSessionStatusWatch } from "./session-status.js";
+export { findForeignActiveOwner, persistSessionStatus, startSessionStatusWatch } from "./session-status.js";
 
 export interface LiveSessionState {
   readonly view: SessionView;
@@ -97,11 +97,14 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
   const streamId = `open-${String(params.openIndex)}`;
   let liveView = params.baseView;
   // Derive live status & pending requests exclusively from this connection's stream so stale
-  // active state from a previously interrupted voyage is never attributed to this process.
+  // active state (or terminal `released` flags) from a prior voyage never sticks on this process.
   let liveStatusView: SessionView =
     params.baseView.status.kind === "idle" &&
     params.baseView.status.lastTurnOutcome?.kind === "failed"
-      ? { ...initialSessionView(params.session.id), status: params.baseView.status }
+      ? {
+          ...initialSessionView(params.session.id),
+          status: { kind: "idle", lastTurnOutcome: params.baseView.status.lastTurnOutcome },
+        }
       : initialSessionView(params.session.id);
   let liveTaskState: TaskState = { ...initialTaskState(), tasks: params.baseTasks };
   let reportedEffort = false;

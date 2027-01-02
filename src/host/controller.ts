@@ -11,9 +11,9 @@ import { createDefaultRuntimeCatalog } from "./catalog.js";
 import { createLoginFlowController } from "./login-flow.js";
 import { createSessionActions } from "./session-actions.js";
 import {
-  attachLiveSession, connectResumedSession, createInstallationCache, loadSessionHistory,
-  openFreshSession, persistSessionStatus, probeRuntimeSummary, startSessionStatusWatch,
-  type LiveSessionAttachment,
+  attachLiveSession, connectResumedSession, createInstallationCache, findForeignActiveOwner,
+  loadSessionHistory, openFreshSession, persistSessionStatus, probeRuntimeSummary,
+  startSessionStatusWatch, type LiveSessionAttachment,
 } from "./session-bridge.js";
 import {
   SerialQueue, classifyOpenError, type HostController, type HostControllerOptions,
@@ -207,6 +207,17 @@ export function createHostController(options: HostControllerOptions = {}): HostC
         }
 
         const runtime = requireRuntime(stored.runtimeId);
+        const foreignOwner = findForeignActiveOwner(statusStore, stored.id);
+        if (foreignOwner !== undefined) {
+          const error: HostError = {
+            kind: "session_unavailable",
+            runtimeId: runtime.id,
+            message: `Session is currently ${foreignOwner.label.toLowerCase()} in another process (PID ${String(foreignOwner.ownerPid)}).`,
+          };
+          const nextStatuses = statusStore.listStatuses();
+          emit({ error, ...(isSameSessionStatusMap(snapshot.sessionStatuses, nextStatuses) ? {} : { sessionStatuses: nextStatuses }) });
+          throw new Error(error.message);
+        }
         const previous = activeAttachment;
         const isSameSession = previous?.updatedRecord.id === stored.id;
         if (isSameSession) { await teardownActive("resume_session"); } else { activeAttachment = null; }
