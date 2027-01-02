@@ -1,5 +1,5 @@
 import { useRenderer, useSelectionHandler } from "@opentui/solid";
-import { batch, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import type { HostController, HostSnapshot } from "../host/index.js";
 import { createTranscriptStore, projectTranscript, reconcileTranscriptStore } from "../projection/index.js";
 import { ActiveDialogOverlay, type ActiveDialog, type ModelSelectionResult } from "./components/dialogs/index.js";
@@ -26,10 +26,7 @@ export interface OarTuiAppProps {
   readonly renderTranscript?: (slot: TranscriptSlotProps) => JSX.Element;
 }
 
-export interface AppShellProps {
-  readonly title: string;
-  readonly runtimeIds: readonly string[];
-}
+export interface AppShellProps { readonly title: string; readonly runtimeIds: readonly string[]; }
 
 export function AppShell(props: AppShellProps): JSX.Element {
   return (
@@ -100,9 +97,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
   const palette = createMemo(() => resolveTheme(themeMode()));
   const syntaxStyle = createMemo(() => {
     const style = createThemeSyntaxStyle(palette(), renderer);
-    onCleanup(() => {
-      try { style.destroy(); } catch { /* May already be destroyed by ExitLatch. */ }
-    });
+    onCleanup(() => { try { style.destroy(); } catch { /* May already be destroyed by ExitLatch. */ } });
     return style;
   });
 
@@ -112,9 +107,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
     getSyntaxStyle: () => syntaxStyle(),
     disposeClipboard: () => { clipboard.dispose(); },
     disposeHost: async (reason) => { await props.host.dispose(reason); },
-    onExitComplete: (reason) => {
-      props.onExitComplete?.(reason, snapshot().activeRecord?.id ?? null);
-    },
+    onExitComplete: (reason) => { props.onExitComplete?.(reason, snapshot().activeRecord?.id ?? null); },
   });
   props.onExitLatch?.(exitLatch);
 
@@ -147,16 +140,21 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
 
   const uninstallSignals = props.installSignalHandlers === false ? undefined : exitLatch.installSignalHandlers();
 
-  const runResume = async (): Promise<void> => {
-    if (props.initialResumeId === undefined) { return; }
-    try { await props.host.resumeStoredSession({ storedId: props.initialResumeId, overrideCwd: props.cwd }); } catch { /* Surfaced via snapshot.error. */ }
+  const resumeSession = async (storedId: string, overrideCwd?: string): Promise<void> => {
+    try {
+      await props.host.resumeStoredSession(overrideCwd === undefined ? { storedId } : { storedId, overrideCwd });
+    } catch (error) {
+      if (props.host.getSnapshot().activeRecord === null) { setRoute("home"); }
+      if (props.host.getSnapshot().error === null) { showToast(error instanceof Error ? error.message : String(error), 3500); }
+    }
   };
   const runTheme = async (): Promise<void> => {
     if (props.initialThemeMode !== undefined) { return; }
     const detected = await renderer.waitForThemeMode(200);
     if (detected === "light" || detected === "dark") { setThemeMode(detected); }
   };
-  onMount(() => { void Promise.all([runResume(), runTheme()]); });
+  onMount(() => { void Promise.all([props.initialResumeId === undefined ? Promise.resolve() : resumeSession(props.initialResumeId, props.cwd), runTheme()]); });
+  createEffect(() => { if (route() === "home") { onCleanup(props.host.watchSessionStatuses()); } });
   onCleanup(() => {
     unsubscribeHost(); interruptLatch.dispose(); clipboard.dispose(); uninstallSignals?.();
     if (toastTimer !== null) { clearTimeout(toastTimer); }
@@ -245,7 +243,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
                 onSelectRuntime={(id) => { selectRuntime(id); }}
                 suggestions={suggestions}
                 onSubmitPrompt={handlePromptSubmit}
-                onResumeSession={async (record) => { await props.host.resumeStoredSession({ storedId: record.id }); }}
+                onResumeSession={async (record) => { await resumeSession(record.id); }}
                 composerRef={(h) => { composerHandle = h; }}
               />
             }
@@ -285,7 +283,7 @@ export function OarTuiApp(props: OarTuiAppProps): JSX.Element {
               commandItems={commandItems}
               onSelectRuntime={(id) => { selectRuntime(id, true); }}
               onApplyModel={handleApplyModel}
-              onResumeSession={async (record) => { await props.host.resumeStoredSession({ storedId: record.id }); }}
+              onResumeSession={async (record) => { await resumeSession(record.id); }}
               onNewSession={async () => { await dispatchSlashCommand("/new", slashContext); }}
               onOpenLogin={() => { dialogs.open("login"); }}
               onCopyText={(text, label) => { clipboard.copy(text); showToast(`Copied ${label} to clipboard`, 1500); }}

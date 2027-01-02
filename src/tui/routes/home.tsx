@@ -3,14 +3,15 @@ import { useKeyboard, useTerminalDimensions } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 import type { HostSnapshot } from "../../host/index.js";
 import type { StoredSessionRecord } from "../../storage/index.js";
-import { ComposerConfigBar } from "../components/dock/composer-config-bar.js";
 import {
+  ComposerConfigBar,
   PromptTextarea,
   type PromptComposerHandle,
-} from "../components/dock/prompt-textarea.js";
+} from "../components/dock/index.js";
 import type { SlashSuggestion } from "../slash-commands.js";
 import { useTheme } from "../theme.js";
 import { HomeRuntimeShortcuts, runtimeShortcuts, type HomeRuntimeItem } from "./home-runtime-shortcuts.js";
+import { SessionStatusBadge } from "./home-session-status.js";
 
 export type { HomeRuntimeItem } from "./home-runtime-shortcuts.js";
 
@@ -279,7 +280,8 @@ export function HomeRoute(props: HomeRouteProps): JSX.Element {
                       <text fg={palette().accent}>{selectedIndex() === index() ? "▸" : " "}</text>
                       <text fg={palette().fg} wrapMode="none" truncate={true}>{record.title}</text>
                     </box>
-                    <box flexDirection="row" gap={1} flexShrink={0}>
+                    <box flexDirection="row" gap={2} flexShrink={0}>
+                      <SessionStatusBadge summary={props.snapshot.sessionStatuses[record.id]} />
                       <text fg={palette().muted}>{runtimeNameOf(record.runtimeId)}</text>
                       <text fg={palette().muted} attributes={TextAttributes.DIM}>
                         {formatSessionAge(record.updatedAt, nowMs())}

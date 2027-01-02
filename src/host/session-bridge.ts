@@ -37,10 +37,23 @@ import {
 } from "./types.js";
 
 export { createInstallationCache, type InstallationCache } from "./installation-cache.js";
+export {
+  findForeignActiveOwner,
+  isOccupancyErrorCleared,
+  persistSessionStatus,
+  startSessionStatusWatch,
+} from "./session-status.js";
+
+export interface LiveSessionState {
+  readonly view: SessionView;
+  readonly statusView: SessionView;
+  readonly tasks: TaskMap;
+}
 
 export interface LiveSessionAttachment {
   readonly session: Session;
   readonly hasReportedEffort: () => boolean;
+  readonly getCurrentState: () => LiveSessionState;
   readonly updatedRecord: StoredSessionRecord;
   readonly teardown: (reason: string) => Promise<void>;
 }
@@ -55,11 +68,12 @@ export interface AttachSessionParams {
   readonly store: SessionIndexStore;
   readonly recorderName: string;
   readonly stallAfterMs: number;
-  readonly onUpdate: (update: { readonly view: SessionView; readonly tasks: TaskMap }) => void;
+  readonly onUpdate: (update: LiveSessionState) => void;
   readonly onStall: (info: StallInfo) => void;
   readonly onVoyageFinalized?: (finalized: {
     readonly record: StoredSessionRecord;
     readonly view: SessionView;
+    readonly statusView: SessionView;
     readonly tasks: TaskMap;
   }) => void;
 }
@@ -87,9 +101,25 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
 
   const streamId = `open-${String(params.openIndex)}`;
   let liveView = params.baseView;
+  // Derive live status & pending requests exclusively from this connection's stream so stale
+  // active state (or terminal `released` flags) from a prior voyage never sticks on this process.
+  let liveStatusView: SessionView =
+    params.baseView.status.kind === "idle" &&
+    params.baseView.status.lastTurnOutcome?.kind === "failed"
+      ? {
+          ...initialSessionView(params.session.id),
+          status: { kind: "idle", lastTurnOutcome: params.baseView.status.lastTurnOutcome },
+        }
+      : initialSessionView(params.session.id);
   let liveTaskState: TaskState = { ...initialTaskState(), tasks: params.baseTasks };
   let reportedEffort = false;
   let disposed = false;
+
+  const composeView = (): SessionView => ({
+    ...liveView,
+    status: liveStatusView.status,
+    pendingRequests: liveStatusView.pendingRequests,
+  });
 
   const unsubEvents: Unsubscribe = params.session.rawEvents(
     (rawRecord: RawEvent): void => {
@@ -102,8 +132,9 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
         reportedEffort = true;
       }
       liveView = reduceSessionView(liveView, rawRecord, streamId);
+      liveStatusView = reduceSessionView(liveStatusView, rawRecord, streamId);
       liveTaskState = reduceTaskState(liveTaskState, rawRecord);
-      params.onUpdate({ view: liveView, tasks: liveTaskState.tasks });
+      params.onUpdate({ view: composeView(), statusView: liveStatusView, tasks: liveTaskState.tasks });
     },
     { sessionId: params.session.id, afterSeq: -1 },
   );
@@ -120,6 +151,11 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
   return {
     session: params.session,
     hasReportedEffort: () => reportedEffort,
+    getCurrentState: (): LiveSessionState => ({
+      view: composeView(),
+      statusView: liveStatusView,
+      tasks: liveTaskState.tasks,
+    }),
     updatedRecord,
     teardown: async (reason: string): Promise<void> => {
       if (disposed) {
@@ -131,7 +167,8 @@ export function attachLiveSession(params: AttachSessionParams): LiveSessionAttac
       voyage.end(reason);
       params.onVoyageFinalized?.({
         record: updatedRecord,
-        view: liveView,
+        view: composeView(),
+        statusView: liveStatusView,
         tasks: liveTaskState.tasks,
       });
       await params.session.dispose();

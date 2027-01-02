@@ -20,6 +20,8 @@ import type {
   ApprovalPolicy,
   SessionCacheStore,
   SessionIndexStore,
+  SessionStatusMap,
+  SessionStatusStore,
   StoredSessionRecord,
   UserPreferences,
 } from "../storage/index.js";
@@ -48,6 +50,7 @@ export interface HostError {
   readonly kind: HostErrorKind;
   readonly message: string;
   readonly runtimeId?: string;
+  readonly sessionId?: string;
   readonly expectedCwd?: string;
 }
 
@@ -64,6 +67,7 @@ export interface HostSnapshot {
   readonly error: HostError | null;
   readonly preferences: UserPreferences;
   readonly sessions: readonly StoredSessionRecord[];
+  readonly sessionStatuses: SessionStatusMap;
   readonly runtimes: readonly RuntimeProbeSummary[];
   readonly loginFlow: LoginFlowState;
 }
@@ -85,6 +89,7 @@ export interface ResumeSessionInput {
 export interface HostControllerOptions {
   readonly catalog?: RuntimeCatalog;
   readonly store?: SessionIndexStore;
+  readonly statusStore?: SessionStatusStore;
   readonly cache?: SessionCacheStore;
   readonly stateDir?: string;
   readonly stallAfterMs?: number;
@@ -96,6 +101,7 @@ export type HostListener = (snapshot: HostSnapshot) => void;
 export interface HostController {
   readonly catalog: RuntimeCatalog;
   readonly store: SessionIndexStore;
+  readonly statusStore: SessionStatusStore;
   readonly cache: SessionCacheStore;
   readonly loginFlow: LoginFlowController;
   readonly getSnapshot: () => HostSnapshot;
@@ -122,6 +128,8 @@ export interface HostController {
   ) => Promise<AnswerQuestionOutcome | null>;
   readonly setApprovalPolicy: (policy: ApprovalPolicy) => void;
   readonly updatePreferences: (patch: Partial<UserPreferences>) => void;
+  readonly refreshSessionStatuses: () => SessionStatusMap;
+  readonly watchSessionStatuses: (options?: { readonly livenessIntervalMs?: number }) => () => void;
   readonly dispose: (reason?: string) => Promise<void>;
 }
 
